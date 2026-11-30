@@ -11,6 +11,7 @@
  * budget, and the main thread keeps serving requests meanwhile.
  */
 import { Worker } from 'node:worker_threads';
+import { oneAtATime } from '../heavy.js';
 import { PdfError, type PdfText } from './pdf-text.js';
 
 export { PdfError, type PdfText } from './pdf-text.js';
@@ -33,13 +34,9 @@ const WATCH_INTERVAL_MS = 20;
 
 type WorkerMessage = { type: 'ready' } | { type: 'done'; result: PdfText } | { type: 'failed'; message: string };
 
-let queue: Promise<unknown> = Promise.resolve();
-
 /** Text of a PDF, page by page. Throws PdfError when the file cannot be read (damaged, password-protected, too large once decoded, too slow). */
 export function extractPdfText(data: Uint8Array, opts: PdfOptions = {}): Promise<PdfText> {
-  const run = queue.then(() => readInWorker(data, opts));
-  queue = run.catch(() => undefined);
-  return run;
+  return oneAtATime(() => readInWorker(data, opts));
 }
 
 function readInWorker(data: Uint8Array, opts: PdfOptions): Promise<PdfText> {

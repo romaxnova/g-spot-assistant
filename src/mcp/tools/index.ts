@@ -18,6 +18,7 @@ import { crossTools } from './cross.js';
 import { uploadTools } from './uploads.js';
 import { sendToLink } from './send-to-link.js';
 import { cleanupTools } from './gmail-cleanup.js';
+import { pdfTools } from './pdf.js';
 
 export const allTools: ToolDefinition[] = [
   ...gmailTools,
@@ -38,4 +39,5 @@ export const allTools: ToolDefinition[] = [
   ...followupTools,
   ...uploadTools,
   sendToLink,
+  ...pdfTools,
 ];
