@@ -22,10 +22,13 @@
     "soak": "npm run build && node --expose-gc --max-semi-space-size=2 --disable-warning=ExperimentalWarning dist/soak/memory-soak.js"
   },
   "dependencies": {
+    "@cantoo/fontkit": "2.0.12",
+    "@cantoo/pdf-lib": "2.11.1",
     "@modelcontextprotocol/sdk": "1.30.0",
     "@modelcontextprotocol/server": "2.1.0",
     "express": "5.2.1",
     "express-rate-limit": "8.7.0",
+    "jpeg-js": "0.4.4",
     "pdfjs-dist": "6.3.289",
     "zod": "4.6.5"
   },

@@ -2,8 +2,8 @@
  * Memory soak: the real Express app on an on-disk database and a fake Google,
  * driven through its MCP endpoint over HTTP with the mix of calls claude.ai
  * makes (initialize, tools/list, searches, threads, a PDF attachment read, a
- * send with a file staged through an upload link, Drive, the agenda, the
- * follow-ups). It measures the process's memory after forced garbage
+ * send with a file staged through an upload link, a PDF combined and filled,
+ * Drive, the agenda, the follow-ups). It measures the process's memory after forced garbage
  * collections and prints it as one JSON line per checkpoint.
  *
  *   npm run soak                      # 1,000 rounds
@@ -288,6 +288,11 @@ export async function soak(
         if (up.status !== 201) failures++;
         await up.arrayBuffer();
         await call('gmail_send', { account: 'me', to: ['ann@example.com'], subject: 'Quote', body_text: 'Here it is.', attachments: [{ upload_id: linkId }] });
+        // The upload and an email attachment in one PDF, then text written on it: each in its own child process.
+        const combined = await call('pdf_combine', { account: 'me', parts: [{ upload_id: linkId }, { gmail_message_id: 'pdf1', gmail_part_id: '1' }], filename: 'Dossier' });
+        const pdfId = /"upload_id":\s*"(up_[^"]+)"/.exec(combined.result?.content?.[0]?.text ?? '')?.[1];
+        if (pdfId) await call('pdf_fill', { account: 'me', source: { upload_id: pdfId }, texts: [{ after: 'Quote for', occurrence: 1, text: 'OK' }] });
+        else failures++;
         await call('delete_uploads', { all: true });
       } else failures++;
     }
