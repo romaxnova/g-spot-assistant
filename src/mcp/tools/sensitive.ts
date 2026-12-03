@@ -64,9 +64,22 @@ const PATTERNS: [SensitiveCategory, RegExp][] = [
   ['property_manager', /@[^@]*syndic(?!at)|@[^@]*copro(?:priete)?[-.]|@(?:[\w-]+\.)*(?:citya|foncia|nexity|oralia|sergic|loiselet|square-habitat|immodefrance|immo-de-france|lamy|rmv-gestion)(?:-[\w-]+)?\.[a-z.]+$/],
 ];
 
+/**
+ * Town-hall and other public services named by their mailbox rather than their domain: most French
+ * towns use their own domain (etat-civil@valmont-les-roses.fr), which no domain rule can know. A whole
+ * word of the part before the @ counts, on any domain but the public webmail ones people use privately.
+ */
+const ADMINISTRATION_MAILBOX =
+  /(?:^|[-_.])(?:etat[-_.]?civil|mairie|urbanisme|cadastre|elections?|population|citoyennete|affaires[-_.]?generales|formalites(?:[-_.]?administratives)?|passeports?|cni|titres?[-_.]?(?:d[-_.]?)?identite|prefecture|sous[-_.]?prefecture|consulat|ambassade)(?:$|[-_.\d])/;
+const WEBMAIL = /@(?:gmail|googlemail|yahoo|ymail|hotmail|outlook|live|msn|icloud|me|mac|aol|proton(?:mail)?|pm|gmx|free|orange|wanadoo|sfr|neuf|laposte|bbox|numericable|yandex|mail|tutanota)\.[a-z.]+$/;
+
 export function builtInCategory(address: string): SensitiveCategory | undefined {
   const a = address.trim().toLowerCase();
-  return PATTERNS.find(([, re]) => re.test(a))?.[0];
+  const byPattern = PATTERNS.find(([, re]) => re.test(a))?.[0];
+  if (byPattern) return byPattern;
+  const at = a.lastIndexOf('@');
+  if (at > 0 && !WEBMAIL.test(a) && ADMINISTRATION_MAILBOX.test(a.slice(0, at))) return 'administration';
+  return undefined;
 }
 
 export interface SensitiveContact {

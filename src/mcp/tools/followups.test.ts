@@ -174,7 +174,7 @@ test('followup_track updates: given fields change, "" and [] clear, done closes,
   const counsel = 'Ivan Kovačić <counsel@example.com>';
   const me: FakeMailbox = { email: ME, messages: [m('a1', 'ta', 2 * HOUR, counsel, ME, { subject: 'Question first' })] };
   const ctx = setup({ me });
-  const id = ctx.followups.create({ account: 'me', title: 'Procuration', next_step: 'Forward it', notes: 'n', waiting_on: ['counsel@example.com'], due: '2026-12-01' }).id;
+  const id = ctx.followups.create({ account: 'me', title: 'Procuration', next_step: 'Forward it', notes: 'n', waiting_on: ['counsel@example.com'], due: '2099-12-01' }).id;
   // Created a day ago, so the question of two hours ago is its arrival.
   ctx.db.prepare('UPDATE followups SET created_at = ? WHERE id = ?').run(NOW - DAY, id);
 
