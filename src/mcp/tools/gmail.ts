@@ -784,9 +784,9 @@ const SENSITIVE_NOTE =
 
 const gmailSend = defineTool({
   name: 'gmail_send',
-  title: 'Send an email',
+  title: 'Send an email (sends immediately)',
   description:
-    'Sends a new email from the account (starts a new thread). body_text is always sent; add body_html for a rich version. ' +
+    'Sends a new email from the account (starts a new thread) at once. To let the user see the email before it goes out, use gmail_create_draft instead. body_text is always sent; add body_html for a rich version. ' +
     'attachments can carry Drive files (Google Docs/Sheets/Slides go as PDF by default), attachments of other emails, or files you write (text or base64), from this or another linked account. ' +
     'A subject or text that still has unfilled blanks ("[téléphone]", "{{name}}", "06 XX XX XX XX") is refused unless allow_placeholders. ' +
     SENSITIVE_NOTE +
@@ -837,9 +837,9 @@ const gmailSend = defineTool({
 
 const gmailReply = defineTool({
   name: 'gmail_reply',
-  title: 'Reply to an email',
+  title: 'Send a reply (sends immediately)',
   description:
-    'Replies to a message in its thread. Recipients are derived from the original: Reply-To (or From) for a plain reply; reply_all also keeps the original To and Cc ' +
+    'Sends a reply to a message in its thread, at once. When the user wants to see the reply first ("show me the draft", "before sending"), use gmail_create_draft with reply_to_message_id instead: it puts the draft in the same thread. Recipients are derived from the original: Reply-To (or From) for a plain reply; reply_all also keeps the original To and Cc ' +
     'minus the account itself. Subject gets a "Re: " prefix, In-Reply-To and References are set so mail clients thread it. attachments works as in gmail_send. ' +
     SENSITIVE_NOTE +
     'Returns the new message id and thread_id.',
@@ -919,9 +919,9 @@ function forwardedBlock(original: GmailMessage, body: string): string {
 
 const gmailForward = defineTool({
   name: 'gmail_forward',
-  title: 'Forward an email',
+  title: 'Forward an email (sends immediately)',
   description:
-    'Forwards a message to new recipients as a new thread: your note, then a "---------- Forwarded message ---------" block with the original From/Date/Subject/To and its body as plain text. ' +
+    'Sends at once (to show the user first, use gmail_create_draft with the file as an attachment). Forwards a message to new recipients as a new thread: your note, then a "---------- Forwarded message ---------" block with the original From/Date/Subject/To and its body as plain text. ' +
     'Original attachments are re-attached unless include_attachments is false or they exceed 20 MB in total (then a note is returned). Subject gets a "Fwd: " prefix. ' +
     SENSITIVE_NOTE +
     'Returns the new message id and thread_id.',
