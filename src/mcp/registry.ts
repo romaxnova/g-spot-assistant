@@ -14,6 +14,7 @@ import type { FollowupStore } from '../followups/store.js';
 import type { DigestScheduler } from '../followups/digest.js';
 import type { SensitiveContactsStore } from '../contacts/sensitive-store.js';
 import type { ScheduledSendStore } from '../mail/scheduled-store.js';
+import type { ApprovalStore } from '../security/approvals.js';
 
 export interface ToolContext {
   config: Config;
@@ -32,6 +33,10 @@ export interface ToolContext {
   schedules?: ScheduledSendStore;
   /** Text already read from scans by OCR, so reading on does not run OCR again. */
   ocrCache?: OcrCache;
+  /** Actions to new recipients waiting for the owner's approval, and the recipients already known. */
+  approvals?: ApprovalStore;
+  /** Set only when the owner approved this exact call on the approval page: the new-recipient check lets it through. */
+  approval?: { id: string };
 }
 
 export interface ToolAnnotations {

@@ -50,6 +50,8 @@ import {
 import { cleanText, normalizeNewlines, trimCsv } from '../text.js';
 import { folderPathsOf } from './drive-paths.js';
 import { notificationRefusal, reviewedByUserParam } from './sensitive.js';
+import { holdForNewRecipients } from './approval-gate.js';
+import { fileWarning, SECURITY_NOTE } from './gmail-security.js';
 import { copySourceSchema, decodeBase64Strict, driveSourceInfo, forDrive, mb, normalizeMime, resolveFile, sourceKind, transferTimeoutMs, type FileBlob } from './file-sources.js';
 import {
   assertImportable,
@@ -227,7 +229,9 @@ export function readableContent(text: string, format: string): string {
 
 function clippedText(text: string, format: string, maxChars: number, offset: number, note?: string): ContentResult {
   const c = clip(text, maxChars, offset);
+  const warning = fileWarning(text);
   return {
+    ...(warning ? { warning: [warning], security_note: SECURITY_NOTE } : {}),
     content: c.text,
     content_format: format,
     truncated: c.truncated,
@@ -1160,6 +1164,26 @@ const driveShare = defineTool({
           : undefined;
       if (held) return errorResult(held);
       const file = await ctx.google.request<DriveFile>(args.account, SERVICE, { url: filePath(id), query: { fields: 'name,webViewLink', supportsAllDrives: true } });
+      // A share with someone new, a whole domain or anyone with the link waits for the owner's approval.
+      const audience = type === 'anyone' ? 'anyone with the link' : type === 'domain' ? `everyone at ${args.domain}` : undefined;
+      const approval = await holdForNewRecipients(ctx, {
+        account: args.account,
+        recipients: isPerson ? [args.email_address!] : [],
+        always: audience,
+        summary: {
+          action: 'Share a Drive file',
+          from: ctx.google.resolve(args.account, SERVICE).email,
+          fields: [
+            ['File', file.name ?? id],
+            ['With', audience ?? args.email_address!],
+            ['Access', args.role ?? 'reader'],
+            ...(isPerson ? [['Google notifies them', (args.notify ?? true) ? 'yes' : 'no'] as [string, string]] : []),
+          ],
+          body: isPerson ? args.message : undefined,
+        },
+        action: { kind: 'tool', tool: 'drive_share', args: args as Record<string, unknown> },
+      });
+      if (approval) return approval;
       const permission = await ctx.google.request<DrivePermission>(args.account, SERVICE, {
         method: 'POST',
         url: filePath(id, '/permissions'),

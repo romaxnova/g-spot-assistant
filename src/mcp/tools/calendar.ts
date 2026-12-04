@@ -11,6 +11,8 @@ import { accountParam, defineTool, errorResult, jsonResult, maxCharsParam, offse
 import { assertTimeZone, DateInputError, DAY_MS, formatInZone, toRfc3339 } from './calendar-dates.js';
 import { buildEventBody, compactEvent, eventDetails, freeGaps, selfAttendee, type BusyBlock, type GcalEvent } from './calendar-events.js';
 import { notificationRefusal, reviewedByUserParam } from './sensitive.js';
+import { holdForNewRecipients } from './approval-gate.js';
+import type { ApprovalSummary } from '../../security/approvals.js';
 
 const SERVICE = 'calendar' as const;
 
@@ -226,6 +228,13 @@ const createEvent = defineTool({
       if (held) return errorResult(held);
       const timeZone = resolveTimeZone(ctx, args.time_zone);
       const body = buildEventBody(args, timeZone, 'create');
+      const approval = await holdForNewRecipients(ctx, {
+        account: args.account,
+        recipients: args.attendees ?? [],
+        summary: eventSummary(ctx, args.account, 'Calendar invitation', args),
+        action: { kind: 'tool', tool: 'calendar_create_event', args: args as Record<string, unknown> },
+      });
+      if (approval) return approval;
       const created = await ctx.google.request<GcalEvent>(args.account, SERVICE, {
         // Not idempotent: an insert repeated after a timeout would create the event twice.
         method: 'POST',
@@ -261,6 +270,13 @@ const updateEvent = defineTool({
       const timeZone = resolveTimeZone(ctx, args.time_zone);
       const body = buildEventBody(args, timeZone, 'update');
       if (Object.values(body).every((v) => v === undefined)) return errorResult('Nothing to update: pass at least one field to change.');
+      const approval = await holdForNewRecipients(ctx, {
+        account: args.account,
+        recipients: args.attendees ?? [],
+        summary: eventSummary(ctx, args.account, 'Calendar invitation', args),
+        action: { kind: 'tool', tool: 'calendar_update_event', args: args as Record<string, unknown> },
+      });
+      if (approval) return approval;
       if ((args.send_updates ?? 'none') !== 'none' && !args.reviewed_by_user) {
         const attendees = args.attendees ?? (await fetchEvent(ctx, args.account, args.calendar_id ?? 'primary', args.event_id)).attendees?.map((a) => a.email ?? '') ?? [];
         const held = notificationRefusal(ctx, attendees, "Google's update email", false, 'update it with send_updates: "none"');
@@ -400,3 +416,18 @@ const freeBusy = defineTool({
 });
 
 export const calendarTools: ToolDefinition[] = [listCalendars, listEvents, getEvent, createEvent, updateEvent, deleteEvent, respond, freeBusy];
+
+/** What the owner sees for an event with guests: title, time, place, guests, description. */
+function eventSummary(
+  ctx: ToolContext,
+  account: string,
+  action: string,
+  e: { summary?: string; start?: string; end?: string; location?: string; attendees?: string[]; description?: string; send_updates?: string },
+): Omit<ApprovalSummary, 'newRecipients'> {
+  const fields: [string, string][] = [['Event', e.summary ?? '(no title)']];
+  if (e.start) fields.push(['When', e.end ? `${e.start} → ${e.end}` : e.start]);
+  if (e.location) fields.push(['Where', e.location]);
+  if (e.attendees?.length) fields.push(['Guests', e.attendees.join(', ')]);
+  fields.push(['Google emails them', (e.send_updates ?? 'none') === 'none' ? 'no' : 'yes']);
+  return { action, from: ctx.google.resolve(account, SERVICE).email, fields, body: e.description };
+}

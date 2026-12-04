@@ -23,6 +23,7 @@ import { gmailWebUrl } from './gmail-identity.js';
 import { buildMimeMessage, encodeBase64Url, formatAddress, headerValue, parseAddresses, type GmailPart } from './gmail-mime.js';
 import { accountEmail, encodeId, FETCH_CONCURRENCY, mapLimit, messageBlanks, ownText, SERVICE } from './gmail.js';
 import { allowPlaceholdersParam, quoteList } from './placeholders.js';
+import { holdForNewRecipients, newRecipients } from './approval-gate.js';
 import { reviewedByUserParam, reviewFor, reviewToken, reviewTokensParam, sensitiveRecipients, type CadenceCache } from './sensitive.js';
 
 /** A send may be scheduled up to this far ahead. */
@@ -38,7 +39,7 @@ interface FullDraft {
   message?: { id: string; threadId?: string; payload?: GmailPart };
 }
 
-async function readDraft(ctx: ToolContext, account: string, id: string): Promise<FullDraft | undefined> {
+export async function readDraft(ctx: ToolContext, account: string, id: string): Promise<FullDraft | undefined> {
   try {
     const d = await ctx.google.request<FullDraft>(account, SERVICE, { url: `/drafts/${encodeId(id)}`, query: { format: 'full' } });
     return d.message ? d : undefined;
@@ -48,7 +49,7 @@ async function readDraft(ctx: ToolContext, account: string, id: string): Promise
   }
 }
 
-function recipientsOf(payload: GmailPart | undefined) {
+export function recipientsOf(payload: GmailPart | undefined) {
   const h = payload?.headers;
   return [headerValue(h, 'To'), headerValue(h, 'Cc'), headerValue(h, 'Bcc')].flatMap((v) => (v ? parseAddresses(v) : [])).filter((a) => a.email.includes('@'));
 }
@@ -167,12 +168,24 @@ export const gmailScheduleSend: ToolDefinition = defineTool({
         reviews,
       });
     }
+    const entries = checked.map((d) => ({ account: alias, draft_id: d.id, message_id: d.message_id, send_at: at, approved_sensitive: d.sensitive.length > 0, allow_placeholders: args.allow_placeholders === true }));
+    // First contacts: scheduled only once the user approves, for these exact versions of the drafts.
+    const approval = await holdForNewRecipients(ctx, {
+      account: alias,
+      recipients: checked.flatMap((d) => recipientsOf(d.payload).map((a) => a.email)),
+      summary: {
+        action: 'Scheduled send',
+        from: email,
+        fields: [['When', when(at)], ...checked.map((d, i): [string, string] => [checked.length > 1 ? `Draft ${i + 1}` : 'Draft', `to ${d.to ?? '(no recipient)'}: ${d.subject ?? '(no subject)'}`])],
+        body: checked.map((d) => ownText(d.payload)).join('\n\n'),
+      },
+      action: { kind: 'gmail_schedule', entries },
+    });
+    if (approval) return approval;
     let scheduled: ScheduledSend[];
     try {
       // All or none: a refusal (the cap, a draft being sent right now) schedules and cancels nothing.
-      scheduled = store.scheduleMany(
-        checked.map((d) => ({ account: alias, draft_id: d.id, message_id: d.message_id, send_at: at, approved_sensitive: d.sensitive.length > 0, allow_placeholders: args.allow_placeholders === true })),
-      );
+      scheduled = store.scheduleMany(entries);
     } catch (err) {
       if (err instanceof ScheduleError) throw new ToolInputError(err.message);
       throw err;
@@ -255,6 +268,12 @@ export class ScheduledSender {
     const sensitive = sensitiveRecipients(ctx, recipientsOf(payload));
     if (sensitive.length && (!s.approved_sensitive || draft.message!.id !== s.message_id)) {
       await this.fail(ctx, s, draft, 'changed since approval', 'it goes to a sensitive contact and was edited after the user approved it, or was never reviewed: review it again before sending');
+      return 'failed';
+    }
+    // Someone new added to the draft after it was scheduled: it waits for an approval no one asked for, so it does not go.
+    const strangers = await newRecipients(ctx, s.account, recipientsOf(payload).map((a) => a.email));
+    if (ctx.config.newRecipientApproval && strangers.length) {
+      await this.fail(ctx, s, draft, 'new recipient', `it now goes to ${strangers.join(', ')}, to whom this account never wrote and the user did not approve: send it from a chat, which asks the user's approval`);
       return 'failed';
     }
     // Blanks the user confirmed belong to the version they saw: an edited draft's blanks are checked again.

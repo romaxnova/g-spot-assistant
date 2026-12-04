@@ -21,6 +21,7 @@ import type { Logger } from '../log.js';
 import { errorSummary } from '../log.js';
 import { esc, fmtTime, page } from './html.js';
 import { memoryReport } from '../memory.js';
+import type { ApprovalStore, PendingApproval } from '../security/approvals.js';
 
 export interface WebDeps {
   keyHub?: KeyShareHub;
@@ -34,6 +35,9 @@ export interface WebDeps {
   googleClient: GoogleClient;
   log: Logger;
   digest: DigestScheduler;
+  /** First contacts waiting for the owner, and what runs one once approved. */
+  approvals?: ApprovalStore;
+  runApproval?: (p: PendingApproval) => Promise<string>;
 }
 
 const OWNER_LINK_TTL = 15 * 60;
@@ -376,6 +380,7 @@ export function createWebRouter(d: WebDeps): Router {
 ${invites.length ? `<h2>Pending invite links</h2><div class="card">${inviteCards}</div>` : ''}
 <h2>Follow-up digest</h2>
 ${digestCard()}
+${approvalsCard()}
 <h2>Claude connections</h2>
 <div class="card">${families.length ? familyCards : '<p class="muted">No Claude client is connected yet. Add this server as a custom connector in claude.ai.</p>'}
 <form method="post" action="/admin/revoke-claude"><p><button class="danger" type="submit">Disconnect all Claude sessions</button> <span class="muted">Claude will have to sign in again. Use this if a device is lost.</span></p></form></div>
@@ -651,6 +656,92 @@ ${items || '<p class="muted">No requests yet.</p>'}
 
   function storageBanner(): string {
     return d.config.storageWarning ? `<div class="alert error">${esc(d.config.storageWarning)}</div>` : '';
+  }
+
+  // ---- First contacts waiting for the owner (see security/approvals.ts) ----
+
+  /** The page that shows exactly what would go out, with Send and Refuse. `post` is where the buttons go. */
+  function approvalPage(p: PendingApproval, post: string, signedInAs?: string): string {
+    const s = p.summary;
+    const rows = [['From', s.from] as [string, string], ...s.fields].map(([k, v]) => `<tr><th>${esc(k)}</th><td>${esc(v)}</td></tr>`).join('');
+    const files = s.files?.length ? `<p><strong>Attached:</strong> ${s.files.map(esc).join(', ')}</p>` : '';
+    const body = s.body?.trim() ? `<pre class="mail">${esc(s.body)}</pre>` : '';
+    const status =
+      p.status === 'pending'
+        ? `<form method="post" action="${esc(post)}"><p><button class="primary" type="submit" name="decision" value="send">${esc(s.action === 'Share a Drive file' ? 'Share' : s.action === 'Calendar invitation' ? 'Create the event' : s.action === 'Scheduled send' ? 'Schedule' : 'Send')}</button> <button class="danger" type="submit" name="decision" value="refuse">Refuse</button></p></form><p class="muted">This link works until ${esc(fmtTime(p.expiresAt))}. Refuse if you did not ask for this, or if anything here is not what you wanted.</p>`
+        : `<div class="alert ${p.status === 'done' ? 'ok' : 'error'}">${esc(p.status === 'refused' ? 'Refused: nothing was sent.' : (p.outcome ?? (p.status === 'done' ? 'Done.' : 'It failed.')))}</div>`;
+    return page({
+      title: `Approve: ${s.action}`,
+      body: `<div class="card"><p>Claude asked to do this, and it involves ${s.newRecipients.length === 1 ? 'someone' : 'people'} this account has never written to: <strong>${s.newRecipients.map(esc).join(', ')}</strong>. Check that you asked for it and that it is right.</p>
+<table>${rows}</table>${files}${body}${status}</div><p><a href="/admin">Admin</a></p>`,
+      signedInAs,
+    });
+  }
+
+  const decide = async (p: PendingApproval, decision: string): Promise<void> => {
+    if (decision === 'refuse') {
+      if (d.approvals!.claim(p.id)) d.approvals!.settle(p.id, 'refused', 'Refused: nothing was sent.');
+      d.log.info('approval refused', { action: p.summary.action });
+      return;
+    }
+    if (decision !== 'send' || !d.approvals!.claim(p.id)) return;
+    try {
+      const outcome = await d.runApproval!(p);
+      d.approvals!.settle(p.id, 'done', outcome);
+      d.log.info('approval done', { action: p.summary.action });
+    } catch (err) {
+      d.approvals!.settle(p.id, 'failed', err instanceof Error ? err.message : String(err));
+      d.log.warn('approval failed', { action: p.summary.action, error: errorSummary(err) });
+    }
+  };
+
+  const approvalsOn = (req: Request, res: Response, next: NextFunction) => {
+    if (d.approvals && d.runApproval) return next();
+    fail(res, 404, 'There is nothing to approve on this server.', req.session?.email);
+  };
+
+  r.get('/approve/:token', limiter, approvalsOn, requireOwner, (req, res) => {
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    const p = d.approvals!.byToken(String(req.params['token']));
+    if (!p) return fail(res, 404, 'This approval link is unknown or has expired: nothing was sent. Ask Claude again if you still want it.', req.session?.email);
+    res.send(approvalPage(p, `/approve/${String(req.params['token'])}`, req.session?.email));
+  });
+  r.post('/approve/:token', limiter, approvalsOn, requireOwner, form, async (req, res) => {
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    const token = String(req.params['token']);
+    const p = d.approvals!.byToken(token);
+    if (!p) return fail(res, 404, 'This approval link is unknown or has expired: nothing was sent.', req.session?.email);
+    await decide(p, str((req.body as Record<string, unknown>)['decision']));
+    res.redirect(303, `/approve/${token}`);
+  });
+  r.get('/admin/approval/:id', approvalsOn, requireOwner, (req, res) => {
+    const p = d.approvals!.pending().find((x) => x.id === req.params['id']);
+    if (!p) return fail(res, 404, 'This request is no longer waiting.', req.session?.email);
+    res.send(approvalPage(p, `/admin/approval/${p.id}`, req.session?.email));
+  });
+  r.post('/admin/approval/:id', approvalsOn, requireOwner, form, async (req, res) => {
+    const p = d.approvals!.pending().find((x) => x.id === req.params['id']);
+    if (p) await decide(p, str((req.body as Record<string, unknown>)['decision']));
+    res.redirect(303, '/admin');
+  });
+  r.post('/admin/approvals/forget', approvalsOn, requireOwner, form, (_req, res) => {
+    const n = d.approvals!.forgetApproved();
+    d.log.info('approved recipients forgotten', { count: n });
+    res.redirect(303, '/admin');
+  });
+
+  function approvalsCard(): string {
+    if (!d.approvals || !d.runApproval) return '';
+    const waiting = d.approvals.pending();
+    const list = waiting.length
+      ? waiting
+          .map((p) => `<p><a href="/admin/approval/${esc(p.id)}">${esc(p.summary.action)}</a> to ${esc(p.summary.newRecipients.join(', '))} <span class="muted">(asked ${esc(fmtTime(p.createdAt))})</span></p>`)
+          .join('')
+      : '<p class="muted">Nothing is waiting.</p>';
+    const approved = d.approvals.approvedCount();
+    return `<h2>First contacts</h2><div class="card"><p class="muted">An email, share or invitation to someone an account has never written to waits here until you approve it, so a message from a stranger cannot make Claude send your mail or files away.${d.config.newRecipientApproval ? '' : ' <strong>Off on this server (NEW_RECIPIENT_APPROVAL=off).</strong>'}</p>${list}${
+      approved ? `<form method="post" action="/admin/approvals/forget"><p><button type="submit">Forget the ${approved} recipient${approved > 1 ? 's' : ''} you approved</button> <span class="muted">Their next message asks again.</span></p></form>` : ''
+    }</div>`;
   }
 
   void adminUrl;

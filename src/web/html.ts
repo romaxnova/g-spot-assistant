@@ -45,6 +45,7 @@ input[type=checkbox],input[type=radio]{accent-color:var(--primary);width:1.05em;
 .item-head{display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:1.05rem}
 .alert{border-left:4px solid var(--alert);padding:8px 12px;background:var(--alert-bg);border-radius:4px}
 .alert.warn{border-color:var(--warn-line);background:var(--warn-line-bg)}.alert.error{border-color:var(--error-line);background:var(--error-line-bg)}
+pre.mail{white-space:pre-wrap;overflow-wrap:anywhere;max-height:60vh}th{text-align:left;vertical-align:top;padding:4px 12px 4px 0;white-space:nowrap}td{padding:4px 0;overflow-wrap:anywhere}
 nav{display:flex;justify-content:space-between;align-items:center;margin-bottom:20px;font-size:.92rem;gap:12px;flex-wrap:wrap}
 footer{margin-top:40px;padding-top:12px;border-top:1px solid var(--border)}
 .card h2:first-child{margin-top:0}

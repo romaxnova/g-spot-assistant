@@ -23,6 +23,8 @@ import type { GoogleClient } from './google/client.js';
 import type { Logger } from './log.js';
 import { errorSummary } from './log.js';
 import { createMcpServer } from './mcp/server.js';
+import { runApproval } from './mcp/tools/approval-run.js';
+import type { ApprovalStore } from './security/approvals.js';
 import type { ToolContext, ToolDefinition } from './mcp/registry.js';
 import { UploadStore } from './uploads.js';
 import { FollowupStore } from './followups/store.js';
@@ -53,6 +55,8 @@ export interface AppDeps {
   sensitive?: SensitiveContactsStore;
   schedules?: ScheduledSendStore;
   ocrCache?: OcrCache;
+  /** First contacts waiting for the owner's approval (security/approvals.ts). */
+  approvals?: ApprovalStore;
   /** The daily follow-up digest (settings on the admin page); settings in a throwaway in-memory database when not given (tests). */
   digest?: DigestScheduler;
   /** Sharing this server's Google key with friends' servers (SHARE_GOOGLE_KEY). */
@@ -91,7 +95,7 @@ export function createApp(d: AppDeps): Express {
   // ---- MCP endpoint ----
   const uploads = d.uploads ?? new UploadStore();
   const followups = d.followups ?? new FollowupStore(openDatabase(':memory:'), [config.encryptionKey]);
-  const ctx: ToolContext = { config, accounts: d.accounts, google: d.googleClient, log, uploads, followups, sensitive: d.sensitive, schedules: d.schedules, ...(d.ocrCache ? { ocrCache: d.ocrCache } : {}) };
+  const ctx: ToolContext = { config, accounts: d.accounts, google: d.googleClient, log, uploads, followups, sensitive: d.sensitive, schedules: d.schedules, ...(d.ocrCache ? { ocrCache: d.ocrCache } : {}), ...(d.approvals ? { approvals: d.approvals } : {}) };
   const digest = d.digest ?? new DigestScheduler(new DigestSettingsStore(openDatabase(':memory:'), config.defaultTimezone), () => ctx, log);
   ctx.digest = digest;
   const mcp = express.Router();
@@ -146,7 +150,7 @@ export function createApp(d: AppDeps): Express {
   if (d.keyMember) app.use(memberRouter(d.keyMember));
 
   // ---- Browser pages ----
-  app.use(createWebRouter({ ...d, digest }));
+  app.use(createWebRouter({ ...d, digest, approvals: d.approvals, runApproval: d.approvals ? (p) => runApproval(ctx, d.tools, p) : undefined }));
 
   app.use((_req, res) => {
     res.status(404).type('text/plain').send('Not found');

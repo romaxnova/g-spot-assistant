@@ -52,6 +52,8 @@ import { attachmentsParam, expandUploadLinks, mb, resolveFile, transferTimeoutMs
 import { allowPlaceholdersParam, findPlaceholders, placeholderRefusal, placeholderWarning, quoteList } from './placeholders.js';
 import { GoogleApiError } from '../../google/client.js';
 import { fromHeader, gmailIdentity, gmailWebUrl, readableFrom, withSignature } from './gmail-identity.js';
+import { emailSummary, holdForNewRecipients } from './approval-gate.js';
+import { emailWarnings, fileWarning, SECURITY_NOTE, stripHidden } from './gmail-security.js';
 import { reviewedByUserParam, reviewFor, reviewToken, reviewTokensParam, sensitiveRecipients, type CadenceCache, type SensitiveContact } from './sensitive.js';
 
 export const SERVICE = 'gmail' as const;
@@ -249,7 +251,7 @@ export function uploadRawMessage<T>(ctx: ToolContext, account: string, target: R
   });
 }
 
-function sendRaw(ctx: ToolContext, account: string, mime: string, threadId?: string): Promise<SentMessage> {
+export function sendRaw(ctx: ToolContext, account: string, mime: string, threadId?: string): Promise<SentMessage> {
   return uploadRawMessage<SentMessage>(ctx, account, sendTarget(threadId), mime);
 }
 
@@ -322,7 +324,8 @@ export function bodyText(body: ExtractedBody, stripQuotes: boolean): { text: str
   const plain = normalizeNewlines(body.text);
   const text = cleanText(stripQuotes ? stripQuotedText(plain) : plain);
   if (text) return { text, source: 'text' };
-  if (body.html.trim()) return { text: cleanText(htmlToText(stripQuotes ? stripQuotedHtml(body.html) : body.html)), source: 'html' };
+  // What the reader cannot see (white-on-white, zero-size, display:none) is left out: it is where instructions for AI hide.
+  if (body.html.trim()) return { text: cleanText(htmlToText(stripHidden(stripQuotes ? stripQuotedHtml(body.html) : body.html).html)), source: 'html' };
   return { text: '' };
 }
 
@@ -518,7 +521,10 @@ const gmailGetMessage = defineTool({
     const text = readableBody(body, args.strip_quotes ?? false);
     const files = splitAttachments(body.attachments, args.include_inline_images ?? false);
     const clipped = clip(text.text, args.max_chars ?? 8000, args.offset ?? 0);
+    const warning = emailWarnings(ctx, args.account, { headers: h, html: body.html, text: text.text });
     return jsonResult({
+      warning,
+      security_note: warning ? SECURITY_NOTE : undefined,
       id: m.id,
       thread_id: m.threadId,
       date: isoDate(m.internalDate),
@@ -576,6 +582,7 @@ const gmailGetThread = defineTool({
         id: m.id,
         date: isoDate(m.internalDate),
         from: headerValue(h, 'From'),
+        warning: emailWarnings(ctx, args.account, { headers: h, html: body.html, text: readableBody(body, false).text }),
         to: headerValue(h, 'To'),
         cc: headerValue(h, 'Cc'),
         subject: bareSubject(subject) === bareSubject(threadSubject) ? undefined : subject,
@@ -587,6 +594,7 @@ const gmailGetThread = defineTool({
       };
     });
     return jsonResult({
+      security_note: messages.some((x) => x.warning) ? SECURITY_NOTE : undefined,
       thread_id: thread.id,
       subject: threadSubject,
       total_messages: all.length,
@@ -696,6 +704,7 @@ const gmailGetAttachment = defineTool({
       format: isTextFile ? undefined : content.format,
       text: clipped.text,
       ...clipFields(clipped),
+      ...(fileWarning(content.text) ? { warning: [fileWarning(content.text)], security_note: SECURITY_NOTE } : {}),
       note: content.text ? content.note : (content.note ?? 'The attachment contains no text.'),
     });
   }),
@@ -822,6 +831,13 @@ const gmailSend = defineTool({
       text: outgoingTexts(args).find((t) => t.trim()) ?? '',
     });
     if (held) return held;
+    const approval = await holdForNewRecipients(ctx, {
+      account: args.account,
+      recipients: [...to, ...cc, ...bcc],
+      summary: emailSummary('Email', identity.email, { to, cc, bcc, subject: args.subject, text: body.text, files }),
+      action: { kind: 'gmail_message', mime },
+    });
+    if (approval) return approval;
     const sent = await sendRaw(ctx, args.account, mime);
     return jsonResult({
       id: sent.id,
@@ -883,6 +899,13 @@ const gmailReply = defineTool({
       text: outgoingTexts(args).find((t) => t.trim()) ?? '',
     });
     if (held) return held;
+    const approval = await holdForNewRecipients(ctx, {
+      account: args.account,
+      recipients: [...reply.to, ...reply.cc, ...extraCc],
+      summary: emailSummary('Reply', identity.email, { to: reply.to, cc: [...reply.cc, ...extraCc], subject: reply.subject, text: body.text, files }),
+      action: { kind: 'gmail_message', mime, threadId: reply.threadId },
+    });
+    if (approval) return approval;
     const sent = await sendRaw(ctx, args.account, mime, reply.threadId);
     return jsonResult({
       id: sent.id,
@@ -963,6 +986,13 @@ const gmailForward = defineTool({
       text: args.note ?? '',
     });
     if (held) return held;
+    const approval = await holdForNewRecipients(ctx, {
+      account: args.account,
+      recipients: to,
+      summary: emailSummary('Forward', identity.email, { to, subject: forwardSubject(headerValue(original.payload?.headers, 'Subject')), text, files: attached.files }),
+      action: { kind: 'gmail_message', mime },
+    });
+    if (approval) return approval;
     const sent = await sendRaw(ctx, args.account, mime);
     return jsonResult({
       id: sent.id,
@@ -1106,6 +1136,7 @@ const gmailSendDraft = defineTool({
         blanks: messageBlanks(draft!.message!.payload),
         sensitive,
         payload: draft!.message!.payload,
+        messageId: draft!.message!.id,
         token: reviewToken(ctx, args.account, id, draft!.message!.id),
       };
     });
@@ -1140,6 +1171,19 @@ const gmailSendDraft = defineTool({
     }
 
     const email = accountEmail(ctx, args.account);
+    // First contacts: the drafts are kept by version, so an edit after the approval was asked sends nothing.
+    const approval = await holdForNewRecipients(ctx, {
+      account: args.account,
+      recipients: checked.flatMap((d) => [d.to, ...['Cc', 'Bcc'].map((k) => headerValue(d.payload?.headers, k) ?? '')].filter(Boolean)).flatMap((v) => addressesOf([v]).map((a) => a.email)),
+      summary: {
+        action: checked.length > 1 ? 'Send drafts' : 'Send a draft',
+        from: email,
+        fields: checked.map((d, i): [string, string] => [checked.length > 1 ? `Draft ${i + 1}` : 'Draft', `to ${d.to || '(no recipient)'}: ${d.subject || '(no subject)'}`]),
+        body: checked.map((d) => (checked.length > 1 ? `— ${d.subject || '(no subject)'} —\n${ownText(d.payload)}` : ownText(d.payload))).join('\n\n'),
+      },
+      action: { kind: 'gmail_drafts', drafts: checked.map((d) => ({ id: d.id, messageId: d.messageId })) },
+    });
+    if (approval) return approval;
     if (!batch) {
       const sent = await ctx.google.request<SentMessage>(args.account, SERVICE, { method: 'POST', url: '/drafts/send', body: { id: ids[0] } });
       return jsonResult({ id: sent.id, thread_id: sent.threadId, label_ids: sent.labelIds, web_url: gmailWebUrl(email, 'message', sent.id) });
