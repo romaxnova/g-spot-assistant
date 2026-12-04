@@ -61,6 +61,11 @@ export interface Config {
    * push files to. Anything else is refused, so a message or a web page cannot get Claude to send files elsewhere.
    */
   peerUploadHosts: string[];
+  /**
+   * NEW_RECIPIENT_APPROVAL (default on): an email, share or invitation to someone the account never wrote to waits
+   * for the owner to approve it on a page behind their sign-in, so a message cannot make Claude send data to a stranger.
+   */
+  newRecipientApproval: boolean;
   /** Redirect URIs an OAuth client may use. Loopback entries match any port; an entry ending in "/*" any one last path segment. */
   allowedRedirectUris: string[];
   /** Hosts from which Client ID Metadata Documents may be fetched. */
@@ -258,6 +263,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     storageWarning: storageWarning(env, dataDir),
     sourceUrl,
     peerUploadHosts: hostList(optional(env, 'PEER_UPLOAD_HOSTS', '')),
+    newRecipientApproval: bool(env, 'NEW_RECIPIENT_APPROVAL', true),
     allowedRedirectUris: [...DEFAULT_REDIRECT_URIS, ...list(optional(env, 'EXTRA_REDIRECT_URIS', ''))],
     cimdAllowedHosts: list(optional(env, 'CIMD_ALLOWED_HOSTS', 'claude.ai').toLowerCase()),
     dcrEnabled: bool(env, 'DCR_ENABLED', true),

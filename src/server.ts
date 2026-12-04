@@ -18,6 +18,7 @@ import { createApp } from './app.js';
 import { SqliteUploadVault, UploadStore } from './uploads.js';
 import { FollowupStore } from './followups/store.js';
 import { SensitiveContactsStore } from './contacts/sensitive-store.js';
+import { ApprovalStore } from './security/approvals.js';
 import { ScheduledSendStore } from './mail/scheduled-store.js';
 import { ScheduledSender } from './mcp/tools/gmail-schedule.js';
 import { DigestScheduler, DigestSettingsStore } from './followups/digest.js';
@@ -79,13 +80,14 @@ function main(): void {
   }
   // The daily follow-up digest, put into an inbox at the time chosen on the admin page (off until enabled there).
   const sensitive = new SensitiveContactsStore(db, [config.encryptionKey, config.encryptionKeyPrevious]);
+  const approvals = new ApprovalStore(db, [config.encryptionKey, config.encryptionKeyPrevious]);
   if (sensitive.unreadable) log.warn('no configured key opens the list of sensitive contacts: it is kept, unseen, until TOKEN_ENCRYPTION_KEY or TOKEN_ENCRYPTION_KEY_PREVIOUS opens it again');
   const schedules = new ScheduledSendStore(db);
   const ocrCache = new OcrCache(db, [config.encryptionKey, config.encryptionKeyPrevious]);
-  const toolCtx: ToolContext = { config, accounts, google: googleClient, log, uploads, followups, sensitive, schedules, ocrCache };
+  const toolCtx: ToolContext = { config, accounts, google: googleClient, log, uploads, followups, sensitive, schedules, ocrCache, approvals };
   const digest = new DigestScheduler(new DigestSettingsStore(db, config.defaultTimezone), () => toolCtx, log);
   toolCtx.digest = digest;
-  const app = createApp({ config, log, accounts, store, clients, provider, googleAuth, googleClient, tools: allTools, uploads, followups, sensitive, schedules, ocrCache, digest, keyHub, keyMember });
+  const app = createApp({ config, log, accounts, store, clients, provider, googleAuth, googleClient, tools: allTools, uploads, followups, sensitive, schedules, ocrCache, approvals, digest, keyHub, keyMember });
   // Express 5 calls this callback on failure too (e.g. port already in use), passing the error.
   const server = app.listen(config.port, '0.0.0.0', (err?: Error) => {
     if (err) {
@@ -115,6 +117,7 @@ function main(): void {
         const forgotten = followups.purgeClosedBefore(Date.now() - 30 * DAY_MS) + followups.purgeDismissalsBefore(Date.now() - 180 * DAY_MS) + schedules.purgeBefore(Date.now() - 30 * DAY_MS);
         // Staged files are deleted 24 hours after their last change: their space goes back to the system now.
         uploads.sweep();
+        approvals.purge();
         compact(db);
         if (removed || pruned || forgotten) log.debug('housekeeping', { removed, pruned, followups: forgotten });
         logMemory();

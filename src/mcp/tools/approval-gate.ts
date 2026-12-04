@@ -1,0 +1,108 @@
+/**
+ * The check every outgoing tool makes before acting: are all recipients
+ * people this account has written to before? If one is new, the action is
+ * kept for the owner's approval (security/approvals.ts) and Claude gets the
+ * link to give them instead of a result.
+ *
+ * Known: the owner's own linked addresses, recipients approved before, and
+ * anyone found in the account's sent mail (one Gmail search per address,
+ * remembered once found). An account without Gmail only knows the first two.
+ */
+import type { CallToolResult } from '@modelcontextprotocol/server';
+import type { ApprovalAction, ApprovalSummary } from '../../security/approvals.js';
+import { jsonResult, type ToolContext } from '../registry.js';
+import { mailbox } from './gmail-identity.js';
+
+/** Recipients of one action checked against sent mail at most; the rest count as new. */
+const MAX_LOOKUPS = 25;
+
+/** The address in "Name <a@b>" or "a@b", lower-case; undefined when there is none. */
+function addressOf(value: string): string | undefined {
+  const m = /<([^<>@\s]+@[^<>\s]+)>/.exec(value) ?? /([^\s<>"',;]+@[^\s<>"',;]+)/.exec(value);
+  return m?.[1]?.trim().toLowerCase();
+}
+
+/** Whether the account has sent mail to, copied or blind-copied this address. */
+async function inSentMail(ctx: ToolContext, account: string, address: string): Promise<boolean> {
+  const q = `in:sent {to:${address} cc:${address} bcc:${address}}`;
+  const res = await ctx.google.request<{ messages?: unknown[] }>(account, 'gmail', { url: '/messages', query: { q, maxResults: 1 } });
+  return (res.messages?.length ?? 0) > 0;
+}
+
+/** The recipients this account has never written to. */
+export async function newRecipients(ctx: ToolContext, account: string, recipients: string[]): Promise<string[]> {
+  const store = ctx.approvals;
+  if (!store) return [];
+  const own = new Set(ctx.accounts.list().map((a) => mailbox(a.email)));
+  const linked = ctx.accounts.list().find((a) => a.alias === account || a.email.toLowerCase() === account.toLowerCase());
+  const key = linked?.alias ?? account;
+  const canSearch = linked?.services.includes('gmail') ?? false;
+  const unknown: string[] = [];
+  let lookups = 0;
+  for (const address of [...new Set(recipients.map(addressOf).filter((a): a is string => a !== undefined))]) {
+    if (own.has(mailbox(address)) || store.isKnown(key, address)) continue;
+    if (canSearch && lookups < MAX_LOOKUPS) {
+      lookups++;
+      if (await inSentMail(ctx, key, address).catch(() => false)) {
+        store.remember(key, [address], 'sent');
+        continue;
+      }
+    }
+    unknown.push(address);
+  }
+  return unknown;
+}
+
+/**
+ * Keeps the action for approval when a recipient is new, returning what Claude tells the user;
+ * undefined when it may go ahead (all known, the check is off, or this is the approved run itself).
+ */
+export async function holdForNewRecipients(
+  ctx: ToolContext,
+  p: {
+    account: string;
+    recipients: string[];
+    summary: Omit<ApprovalSummary, 'newRecipients'>;
+    action: ApprovalAction;
+    /** Hold whoever the recipients are, naming this audience (e.g. "anyone with the link"). */
+    always?: string;
+  },
+): Promise<CallToolResult | undefined> {
+  if (!ctx.approvals || !ctx.config.newRecipientApproval || ctx.approval) return undefined;
+  const fresh = p.always ? [p.always] : await newRecipients(ctx, p.account, p.recipients);
+  if (!fresh.length) return undefined;
+  const { token, expiresAt } = ctx.approvals.create({
+    account: ctx.accounts.list().find((a) => a.alias === p.account || a.email.toLowerCase() === p.account.toLowerCase())?.alias ?? p.account,
+    recipients: p.recipients,
+    summary: { ...p.summary, newRecipients: fresh },
+    action: p.action,
+  });
+  const url = `${ctx.config.baseUrl.origin}/approve/${token}`;
+  ctx.log.info('held for approval', { alias: p.account, action: p.summary.action, new_recipients: fresh.length });
+  const who = fresh.length === 1 ? fresh[0]! : `${fresh.length} people (${fresh.join(', ')})`;
+  return jsonResult({
+    held_for_approval: true,
+    done: false,
+    why: p.always
+      ? `This opens the file to ${p.always}: that waits for the user's own approval, so a message from a stranger cannot make Claude publish the user's files.`
+      : `This account has never written to ${who}: a first ${p.summary.action.toLowerCase()} to someone new waits for the user's own approval, so a message from a stranger cannot make Claude send the user's mail or files anywhere.`,
+    approve_url: url,
+    expires_at: new Date(expiresAt).toISOString(),
+    for_the_user: `This is a first contact with ${who}. Open this link to check it and send it: ${url}`,
+    note: "Nothing was done. Only the user's tap on the link does it: give them the link; do not retry, rephrase or use another tool to get around it. Once approved, later messages to the same people go out directly.",
+  });
+}
+
+/** What the owner sees for an email: recipients, subject, the text, attached files. */
+export function emailSummary(
+  action: string,
+  from: string,
+  m: { to: string[]; cc?: string[]; bcc?: string[]; subject?: string; text?: string; files?: { filename: string; content: Buffer }[] },
+): Omit<ApprovalSummary, 'newRecipients'> {
+  const fields: [string, string][] = [['To', m.to.join(', ')]];
+  if (m.cc?.length) fields.push(['Cc', m.cc.join(', ')]);
+  if (m.bcc?.length) fields.push(['Bcc', m.bcc.join(', ')]);
+  fields.push(['Subject', m.subject ?? '']);
+  const kb = (n: number) => (n >= 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
+  return { action, from, fields, body: m.text ?? '', files: m.files?.map((f) => `${f.filename} (${kb(f.content.length)})`) };
+}
