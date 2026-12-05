@@ -16,6 +16,7 @@ You run your own private copy. Nobody else can see your mail, and there is no su
 - "Clean up my old promotions and unsubscribe me from the worst senders."
 - "Make one PDF of the photos I just sent, fill in the cerfa with my details and email it to the town hall." (it works in voice mode too: nothing to download or upload by hand)
 - "Make me a professional signature with my photo, my site and my Instagram, for my design work." (Claude then offers it for work emails only)
+- "Make the booking form on my site fill this sheet." (no Apps Script: the connector gives the form an address that can only add rows)
 
 It also keeps a list of what you are waiting for, can email you a summary of it every week, and makes Claude show you the draft first when you write to people you cannot afford to upset (a lawyer, an administration, your landlord).
 

@@ -21,6 +21,7 @@ import { SensitiveContactsStore } from './contacts/sensitive-store.js';
 import { ApprovalStore } from './security/approvals.js';
 import { RecentRisk } from './security/signals.js';
 import { SignatureStore } from './signatures/store.js';
+import { FormStore } from './forms/store.js';
 import { ScheduledSendStore } from './mail/scheduled-store.js';
 import { ScheduledSender } from './mcp/tools/gmail-schedule.js';
 import { DigestScheduler, DigestSettingsStore } from './followups/digest.js';
@@ -85,13 +86,14 @@ function main(): void {
   const approvals = new ApprovalStore(db, [config.encryptionKey, config.encryptionKeyPrevious]);
   const recentRisk = new RecentRisk();
   const signatures = new SignatureStore(db, [config.encryptionKey, config.encryptionKeyPrevious]);
+  const forms = new FormStore(db, [config.encryptionKey, config.encryptionKeyPrevious]);
   if (sensitive.unreadable) log.warn('no configured key opens the list of sensitive contacts: it is kept, unseen, until TOKEN_ENCRYPTION_KEY or TOKEN_ENCRYPTION_KEY_PREVIOUS opens it again');
   const schedules = new ScheduledSendStore(db);
   const ocrCache = new OcrCache(db, [config.encryptionKey, config.encryptionKeyPrevious]);
-  const toolCtx: ToolContext = { config, accounts, google: googleClient, log, uploads, followups, sensitive, schedules, ocrCache, approvals, recentRisk, signatures };
+  const toolCtx: ToolContext = { config, accounts, google: googleClient, log, uploads, followups, sensitive, schedules, ocrCache, approvals, recentRisk, signatures, forms };
   const digest = new DigestScheduler(new DigestSettingsStore(db, config.defaultTimezone), () => toolCtx, log);
   toolCtx.digest = digest;
-  const app = createApp({ config, log, accounts, store, clients, provider, googleAuth, googleClient, tools: allTools, uploads, followups, sensitive, schedules, ocrCache, approvals, recentRisk, signatures, digest, keyHub, keyMember });
+  const app = createApp({ config, log, accounts, store, clients, provider, googleAuth, googleClient, tools: allTools, uploads, followups, sensitive, schedules, ocrCache, approvals, recentRisk, signatures, forms, digest, keyHub, keyMember });
   // Express 5 calls this callback on failure too (e.g. port already in use), passing the error.
   const server = app.listen(config.port, '0.0.0.0', (err?: Error) => {
     if (err) {
@@ -122,6 +124,7 @@ function main(): void {
         // Staged files are deleted 24 hours after their last change: their space goes back to the system now.
         uploads.sweep();
         approvals.purge();
+        forms.purge();
         signatures.purge(approvals.pending().flatMap((p) => (p.action.kind === 'signature' ? [p.action.fields.photo?.id, p.action.fields.logo?.id].filter((x): x is string => !!x) : [])));
         compact(db);
         if (removed || pruned || forgotten) log.debug('housekeeping', { removed, pruned, followups: forgotten });

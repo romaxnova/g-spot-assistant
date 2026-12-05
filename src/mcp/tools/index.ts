@@ -20,6 +20,7 @@ import { sendToLink } from './send-to-link.js';
 import { cleanupTools } from './gmail-cleanup.js';
 import { pdfTools } from './pdf.js';
 import { signatureTools } from './gmail-signatures.js';
+import { formTools } from './forms.js';
 
 export const allTools: ToolDefinition[] = [
   ...gmailTools,
@@ -42,4 +43,5 @@ export const allTools: ToolDefinition[] = [
   sendToLink,
   ...pdfTools,
   ...signatureTools,
+  ...formTools,
 ];

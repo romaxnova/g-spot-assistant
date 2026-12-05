@@ -104,7 +104,16 @@ export async function holdForNewRecipients(
  */
 export function holdForOwner(
   ctx: ToolContext,
-  p: { account: string; summary: Omit<ApprovalSummary, 'newRecipients' | 'doLabel'>; action: ApprovalAction; done: string; forTheUser: string },
+  p: {
+    account: string;
+    summary: Omit<ApprovalSummary, 'newRecipients' | 'doLabel'>;
+    action: ApprovalAction;
+    done: string;
+    forTheUser: string;
+    why?: string;
+    /** More fields for Claude in the result (e.g. the address a form will have). */
+    extra?: Record<string, unknown>;
+  },
 ): CallToolResult | undefined {
   if (!ctx.approvals || ctx.approval) return undefined;
   const { token, expiresAt } = ctx.approvals.create({ account: p.account, recipients: [], summary: { ...p.summary, newRecipients: [], doLabel: p.done }, action: p.action });
@@ -113,11 +122,12 @@ export function holdForOwner(
   return jsonResult({
     held_for_approval: true,
     done: false,
-    why: 'The user sees it rendered and saves it with one tap, so nothing Claude read can slip a link into it.',
+    why: p.why ?? 'The user sees it rendered and saves it with one tap, so nothing Claude read can slip a link into it.',
     approve_url: url,
     expires_at: new Date(expiresAt).toISOString(),
     for_the_user: `${p.forTheUser}${url}`,
     note: "Not saved yet: only the user's tap on the link saves it. Give them the link; to change something, call the tool again (a new link replaces this one).",
+    ...p.extra,
   });
 }
 
