@@ -62,8 +62,10 @@ export interface Config {
    */
   peerUploadHosts: string[];
   /**
-   * NEW_RECIPIENT_APPROVAL (default on): an email, share or invitation to someone the account never wrote to waits
-   * for the owner to approve it on a page behind their sign-in, so a message cannot make Claude send data to a stranger.
+   * NEW_RECIPIENT_APPROVAL (default on): for 30 minutes after Claude read a message that tried to steer it or asked
+   * for a code, an email, share or invitation to someone the account never wrote to waits for the owner to approve it
+   * on a page behind their sign-in (and a share with anyone with the link always does), so that message cannot make
+   * Claude send data to a stranger.
    */
   newRecipientApproval: boolean;
   /** Redirect URIs an OAuth client may use. Loopback entries match any port; an entry ending in "/*" any one last path segment. */

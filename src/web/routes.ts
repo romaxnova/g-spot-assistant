@@ -22,6 +22,7 @@ import { errorSummary } from '../log.js';
 import { esc, fmtTime, page } from './html.js';
 import { memoryReport } from '../memory.js';
 import type { ApprovalStore, PendingApproval } from '../security/approvals.js';
+import type { RecentRisk } from '../security/signals.js';
 
 export interface WebDeps {
   keyHub?: KeyShareHub;
@@ -37,6 +38,8 @@ export interface WebDeps {
   digest: DigestScheduler;
   /** First contacts waiting for the owner, and what runs one once approved. */
   approvals?: ApprovalStore;
+  /** Open after a risky read; the admin page shows it and can close it. */
+  recentRisk?: RecentRisk;
   runApproval?: (p: PendingApproval) => Promise<string>;
 }
 
@@ -724,6 +727,11 @@ ${items || '<p class="muted">No requests yet.</p>'}
     if (p) await decide(p, str((req.body as Record<string, unknown>)['decision']));
     res.redirect(303, '/admin');
   });
+  r.post('/admin/approvals/clear-risk', approvalsOn, requireOwner, form, (_req, res) => {
+    d.recentRisk?.clear();
+    d.log.info('recent risk cleared');
+    res.redirect(303, '/admin');
+  });
   r.post('/admin/approvals/forget', approvalsOn, requireOwner, form, (_req, res) => {
     const n = d.approvals!.forgetApproved();
     d.log.info('approved recipients forgotten', { count: n });
@@ -739,7 +747,10 @@ ${items || '<p class="muted">No requests yet.</p>'}
           .join('')
       : '<p class="muted">Nothing is waiting.</p>';
     const approved = d.approvals.approvedCount();
-    return `<h2>First contacts</h2><div class="card"><p class="muted">An email, share or invitation to someone an account has never written to waits here until you approve it, so a message from a stranger cannot make Claude send your mail or files away.${d.config.newRecipientApproval ? '' : ' <strong>Off on this server (NEW_RECIPIENT_APPROVAL=off).</strong>'}</p>${list}${
+    const risk = d.recentRisk?.active()
+      ? `<form method="post" action="/admin/approvals/clear-risk"><p><strong>Claude recently read a message that tried to steer it or asked for a code.</strong> First contacts wait for your tap for up to 30 minutes after it. <button type="submit">Clear now</button></p></form>`
+      : '';
+    return `<h2>First contacts</h2><div class="card"><p class="muted">Emails, shares and invitations to new people go out directly. For 30 minutes after Claude reads a message that tries to give it instructions or asks for a code, one to someone an account has never written to waits here until you approve it, so that message cannot make Claude send your mail or files away. Sharing a file with anyone who has the link always waits.${d.config.newRecipientApproval ? '' : ' <strong>Off on this server (NEW_RECIPIENT_APPROVAL=off).</strong>'}</p>${risk}${list}${
       approved ? `<form method="post" action="/admin/approvals/forget"><p><button type="submit">Forget the ${approved} recipient${approved > 1 ? 's' : ''} you approved</button> <span class="muted">Their next message asks again.</span></p></form>` : ''
     }</div>`;
   }

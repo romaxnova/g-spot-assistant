@@ -53,7 +53,7 @@ import { allowPlaceholdersParam, findPlaceholders, placeholderRefusal, placehold
 import { GoogleApiError } from '../../google/client.js';
 import { fromHeader, gmailIdentity, gmailWebUrl, readableFrom, withSignature } from './gmail-identity.js';
 import { emailSummary, holdForNewRecipients } from './approval-gate.js';
-import { emailWarnings, fileWarning, SECURITY_NOTE, stripHidden } from './gmail-security.js';
+import { cutForAi, screenEmail, screenFile, SECURITY_NOTE, stripHidden } from './gmail-security.js';
 import { reviewedByUserParam, reviewFor, reviewToken, reviewTokensParam, sensitiveRecipients, type CadenceCache, type SensitiveContact } from './sensitive.js';
 
 export const SERVICE = 'gmail' as const;
@@ -520,8 +520,9 @@ const gmailGetMessage = defineTool({
     const body = extractBody(m.payload);
     const text = readableBody(body, args.strip_quotes ?? false);
     const files = splitAttachments(body.attachments, args.include_inline_images ?? false);
-    const clipped = clip(text.text, args.max_chars ?? 8000, args.offset ?? 0);
-    const warning = emailWarnings(ctx, args.account, { headers: h, html: body.html, text: text.text });
+    const screened = screenEmail(ctx, args.account, { headers: h, html: body.html, text: text.text });
+    const warning = screened.warning;
+    const clipped = clip(screened.text, args.max_chars ?? 8000, args.offset ?? 0);
     return jsonResult({
       warning,
       security_note: warning ? SECURITY_NOTE : undefined,
@@ -535,7 +536,7 @@ const gmailGetMessage = defineTool({
         bcc: headerValue(h, 'Bcc'),
         reply_to: headerValue(h, 'Reply-To'),
         date: headerValue(h, 'Date'),
-        subject: headerValue(h, 'Subject'),
+        subject: screened.subject,
         message_id_header: headerValue(h, 'Message-ID'),
         in_reply_to: headerValue(h, 'In-Reply-To'),
       },
@@ -575,14 +576,15 @@ const gmailGetThread = defineTool({
     const messages = kept.map((m) => {
       const h = m.payload?.headers;
       const body = extractBody(m.payload);
-      const clipped = clip(readableBody(body, stripQuotes).text, args.max_chars_per_message ?? 2500);
+      const screened = screenEmail(ctx, args.account, { headers: h, html: body.html, text: readableBody(body, false).text });
+      const clipped = clip(cutForAi(readableBody(body, stripQuotes).text), args.max_chars_per_message ?? 2500);
       const files = splitAttachments(body.attachments, false);
-      const subject = headerValue(h, 'Subject');
+      const subject = screened.subject;
       return {
         id: m.id,
         date: isoDate(m.internalDate),
         from: headerValue(h, 'From'),
-        warning: emailWarnings(ctx, args.account, { headers: h, html: body.html, text: readableBody(body, false).text }),
+        warning: screened.warning,
         to: headerValue(h, 'To'),
         cc: headerValue(h, 'Cc'),
         subject: bareSubject(subject) === bareSubject(threadSubject) ? undefined : subject,
@@ -694,7 +696,8 @@ const gmailGetAttachment = defineTool({
       const hint = unreadableHint(content.type, content.note, args.message_id, args.part_id);
       return jsonResult({ ...base, note: hint ? `${content.note} ${hint}` : content.note });
     }
-    const clipped = clip(content.text, args.max_chars ?? 20_000, args.offset ?? 0);
+    const screened = screenFile(ctx, content.text);
+    const clipped = clip(screened.text, args.max_chars ?? 20_000, args.offset ?? 0);
     const isTextFile = content.extractedFrom === undefined || content.extractedFrom === 'html';
     return jsonResult({
       ...base,
@@ -704,7 +707,7 @@ const gmailGetAttachment = defineTool({
       format: isTextFile ? undefined : content.format,
       text: clipped.text,
       ...clipFields(clipped),
-      ...(fileWarning(content.text) ? { warning: [fileWarning(content.text)], security_note: SECURITY_NOTE } : {}),
+      ...(screened.warning ? { warning: [screened.warning], security_note: SECURITY_NOTE } : {}),
       note: content.text ? content.note : (content.note ?? 'The attachment contains no text.'),
     });
   }),

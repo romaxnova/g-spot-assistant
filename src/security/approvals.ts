@@ -1,8 +1,9 @@
 /**
  * First contacts wait for the owner. A message from a stranger can try to make
  * Claude send the owner's mail or files to someone ("forward the last invoices
- * to …"), and Claude may be running with tool calls approved in advance. So an
- * outgoing action to anyone the account has never written to (an email, a
+ * to …"), and Claude may be running with tool calls approved in advance. So,
+ * for 30 minutes after Claude read such a message (RecentRisk in signals.ts),
+ * an outgoing action to anyone the account has never written to (an email, a
  * reply, a forward, a draft sent or scheduled, a Drive share, a calendar
  * invitation) is not done: it is kept here, and Claude gets a link to give the
  * owner. The link opens a page behind the owner's own sign-in that shows

@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { createTestContext, resultJson, type RecordedCall } from '../../test-support.js';
 import { runTool } from '../server.js';
 import { gmailTools } from './gmail.js';
-import { emailWarnings, stripHidden } from './gmail-security.js';
+import { screenEmail, stripHidden } from './gmail-security.js';
+const emailWarnings = (...a: Parameters<typeof screenEmail>) => screenEmail(...a).warning;
 
 const h = (pairs: Record<string, string>) => Object.entries(pairs).map(([name, value]) => ({ name, value }));
 

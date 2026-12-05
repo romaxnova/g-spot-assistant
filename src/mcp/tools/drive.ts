@@ -51,7 +51,7 @@ import { cleanText, normalizeNewlines, trimCsv } from '../text.js';
 import { folderPathsOf } from './drive-paths.js';
 import { notificationRefusal, reviewedByUserParam } from './sensitive.js';
 import { holdForNewRecipients } from './approval-gate.js';
-import { fileWarning, SECURITY_NOTE } from './gmail-security.js';
+import { screenFile, SECURITY_NOTE } from './gmail-security.js';
 import { copySourceSchema, decodeBase64Strict, driveSourceInfo, forDrive, mb, normalizeMime, resolveFile, sourceKind, transferTimeoutMs, type FileBlob } from './file-sources.js';
 import {
   assertImportable,
@@ -227,9 +227,9 @@ export function readableContent(text: string, format: string): string {
   return normalizeNewlines(text);
 }
 
-function clippedText(text: string, format: string, maxChars: number, offset: number, note?: string): ContentResult {
+function clippedText(ctx: ToolContext, raw: string, format: string, maxChars: number, offset: number, note?: string): ContentResult {
+  const { text, warning } = screenFile(ctx, raw);
   const c = clip(text, maxChars, offset);
-  const warning = fileWarning(text);
   return {
     ...(warning ? { warning: [warning], security_note: SECURITY_NOTE } : {}),
     content: c.text,
@@ -241,8 +241,8 @@ function clippedText(text: string, format: string, maxChars: number, offset: num
   };
 }
 
-function clippedContent(raw: string, format: string, maxChars: number, offset: number, note?: string): ContentResult {
-  return clippedText(readableContent(raw, format), format, maxChars, offset, note);
+function clippedContent(ctx: ToolContext, raw: string, format: string, maxChars: number, offset: number, note?: string): ContentResult {
+  return clippedText(ctx, readableContent(raw, format), format, maxChars, offset, note);
 }
 
 /** Exports a Google-native file as text, falling back once when Google refuses the preferred format. */
@@ -321,7 +321,7 @@ export function conversionHint(fileId: string, type: string, note = ''): string 
 /** Maps extracted content to result fields; images and scanned PDFs fall back to Drive's preview. */
 async function fromReadable(ctx: ToolContext, account: string, file: DriveFile, readable: ReadableContent, opts: ContentOptions): Promise<ContentResult> {
   if (readable.kind === 'text') {
-    const out = clippedText(readable.text, readable.format, opts.maxChars, opts.offset, readable.note);
+    const out = clippedText(ctx, readable.text, readable.format, opts.maxChars, opts.offset, readable.note);
     if (readable.extractedFrom) out.extracted_from = readable.extractedFrom;
     if (readable.text.length === 0) out.content_note = readable.note ?? 'No text found in the file.';
     return out;
@@ -358,7 +358,7 @@ async function readContent(ctx: ToolContext, account: string, file: DriveFile, o
   if (plan) {
     const exported = await exportText(ctx, account, id, plan);
     const note = exported.mimeType !== plan.mimeType ? `Google refused ${plan.mimeType}; exported as ${exported.mimeType} instead.` : plan.note;
-    return clippedContent(exported.text, exported.mimeType, opts.maxChars, opts.offset, note);
+    return clippedContent(ctx, exported.text, exported.mimeType, opts.maxChars, opts.offset, note);
   }
   if (opts.format) throw new DriveInputError(`export_format only applies to Google Docs, Sheets and Slides; this file is ${mime}.`);
   if (mime === DRAWING_MIME) {
@@ -371,7 +371,7 @@ async function readContent(ctx: ToolContext, account: string, file: DriveFile, o
       return { content_note: `Content not downloaded: ${(bytes / 1_048_576).toFixed(1)} MB exceeds the ${MAX_CONTENT_BYTES / 1_048_576} MB limit. Open web_view_link instead.` };
     }
     const text = await ctx.google.request<string>(account, SERVICE, { url: filePath(id), query: { alt: 'media', supportsAllDrives: true }, responseType: 'text' });
-    return clippedContent(text, mime, opts.maxChars, opts.offset);
+    return clippedContent(ctx, text, mime, opts.maxChars, opts.offset);
   }
   if (!isReadableBinary(mime, file.name)) {
     const hint = conversionHint(id, baseMime(mime));
@@ -951,7 +951,7 @@ const driveGetFile = defineTool({
             throw err;
           }
           const { text, note, cached } = got;
-          const out = clippedText(text, 'text/markdown', maxChars, offset, note);
+          const out = clippedText(ctx, text, 'text/markdown', maxChars, offset, note);
           return { ...out, extracted_from: 'ocr', ...(cached ? { ocr_status: 'from_cache' } : {}), content_note: text.trim() ? out.content_note : 'Google\'s OCR found no text in the file.' };
         };
       }

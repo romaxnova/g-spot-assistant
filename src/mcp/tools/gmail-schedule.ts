@@ -270,11 +270,15 @@ export class ScheduledSender {
       await this.fail(ctx, s, draft, 'changed since approval', 'it goes to a sensitive contact and was edited after the user approved it, or was never reviewed: review it again before sending');
       return 'failed';
     }
-    // Someone new added to the draft after it was scheduled: it waits for an approval no one asked for, so it does not go.
-    const strangers = await newRecipients(ctx, s.account, recipientsOf(payload).map((a) => a.email));
-    if (ctx.config.newRecipientApproval && strangers.length) {
-      await this.fail(ctx, s, draft, 'new recipient', `it now goes to ${strangers.join(', ')}, to whom this account never wrote and the user did not approve: send it from a chat, which asks the user's approval`);
-      return 'failed';
+    // Someone this account never wrote to, in a draft edited after it was scheduled (perhaps by Claude after a
+    // manipulative message), or while that risk is fresh: not sent without the user's approval.
+    const edited = draft.message!.id !== s.message_id;
+    if (ctx.config.newRecipientApproval && (edited || ctx.recentRisk?.active())) {
+      const strangers = await newRecipients(ctx, s.account, recipientsOf(payload).map((a) => a.email));
+      if (strangers.length) {
+        await this.fail(ctx, s, draft, 'new recipient', `it goes to ${strangers.join(', ')}, to whom this account never wrote, and ${edited ? 'the draft was edited after it was scheduled' : 'Claude recently read a message that tried to manipulate it'}: send it from a chat instead`);
+        return 'failed';
+      }
     }
     // Blanks the user confirmed belong to the version they saw: an edited draft's blanks are checked again.
     const blanks = messageBlanks(payload);

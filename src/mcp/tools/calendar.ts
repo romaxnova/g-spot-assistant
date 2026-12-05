@@ -180,7 +180,7 @@ const listEvents = defineTool({
           showDeleted: args.show_deleted ?? false,
         },
       });
-      const events = (res.items ?? []).map(compactEvent);
+      const events = (res.items ?? []).map((e) => compactEvent(e, () => ctx.recentRisk?.mark()));
       ctx.log.debug('calendar list', { alias: args.account, count: events.length });
       return jsonResult({ calendar_id: calendarId, time_min: window.timeMin, time_max: window.timeMax, time_zone: res.timeZone ?? timeZone, events, next_page_token: res.nextPageToken });
     }),
@@ -202,7 +202,7 @@ const getEvent = defineTool({
   annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
   handler: async (args, ctx) => {
     const event = await fetchEvent(ctx, args.account, args.calendar_id ?? 'primary', args.event_id);
-    return jsonResult(eventDetails(event, args.max_chars ?? 4000, args.offset ?? 0));
+    return jsonResult(eventDetails(event, args.max_chars ?? 4000, args.offset ?? 0, () => ctx.recentRisk?.mark()));
   },
 });
 

@@ -3,6 +3,7 @@
  * the calendar tools return, plus request-body building for create/update and
  * the free-gap computation for free/busy.
  */
+import { screenText } from '../../security/signals.js';
 import { randomUUID } from 'node:crypto';
 import { cleanText } from '../text.js';
 import { clip } from '../registry.js';
@@ -77,9 +78,19 @@ export interface CompactEvent {
 
 const LIST_DESCRIPTION_CHARS = 200;
 
+/**
+ * An event's description as Claude may read it: sentences addressed to an AI cut out (an invitation is written by
+ * whoever sent it); onRisk is called when there were some, or a request for a code.
+ */
+function screenedDescription(e: GcalEvent, onRisk?: () => void): string {
+  const s = screenText(plainText(e.description ?? ''));
+  if (s.risky) onRisk?.();
+  return s.text;
+}
+
 /** One-line-ish event summary used by list/create/update. */
-export function compactEvent(e: GcalEvent): CompactEvent {
-  const description = e.description ? clip(plainText(e.description), LIST_DESCRIPTION_CHARS) : undefined;
+export function compactEvent(e: GcalEvent, onRisk?: () => void): CompactEvent {
+  const description = e.description ? clip(screenedDescription(e, onRisk), LIST_DESCRIPTION_CHARS) : undefined;
   return {
     id: e.id,
     summary: e.summary,
@@ -99,8 +110,8 @@ export function compactEvent(e: GcalEvent): CompactEvent {
 }
 
 /** Full event for calendar_get_event. The description is clipped to max_chars starting at offset. */
-export function eventDetails(e: GcalEvent, maxChars: number, offset: number) {
-  const description = clip(plainText(e.description ?? ''), maxChars, offset);
+export function eventDetails(e: GcalEvent, maxChars: number, offset: number, onRisk?: () => void) {
+  const description = clip(screenedDescription(e, onRisk), maxChars, offset);
   return {
     id: e.id,
     summary: e.summary,

@@ -43,7 +43,7 @@ Stuck? The [setup guide](docs/SETUP.md) has every step in detail.
 - Your copy runs on your own account. Nobody else can reach it, the authors included.
 - It talks to Google and to your AI assistant, and to nothing else: no tracking, no statistics.
 - Your Google sign-ins are stored encrypted. Your emails are not stored; a file you hand over through the chat is kept, encrypted, for a day at most.
-- A message cannot make Claude send your mail or files to a stranger: the first email, share or invitation to someone you have never written to waits until you approve it with one tap on a link. Claude also warns you about phishing signs (fake senders, look-alike links, requests for codes or new bank details).
+- Messages cannot steer Claude: sentences in emails and files that give orders to an AI are cut out before Claude reads them, and Claude warns you about phishing signs (fake senders, look-alike links, requests for codes or new bank details). For 30 minutes after such a message, a first email, share or invitation to someone you have never written to waits for one tap on a link; the rest of the time it goes out as usual.
 - The code is open, so anyone can check all of this.
 
 ## Works with
