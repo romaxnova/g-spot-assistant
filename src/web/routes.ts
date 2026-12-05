@@ -24,6 +24,7 @@ import { memoryReport } from '../memory.js';
 import type { ApprovalStore, PendingApproval } from '../security/approvals.js';
 import type { RecentRisk } from '../security/signals.js';
 import type { SignatureStore } from '../signatures/store.js';
+import type { FormStore } from '../forms/store.js';
 
 export interface WebDeps {
   keyHub?: KeyShareHub;
@@ -43,6 +44,8 @@ export interface WebDeps {
   recentRisk?: RecentRisk;
   /** Saved email signatures: their pictures are public at /sig/<id>.png, their previews owner-only. */
   signatures?: SignatureStore;
+  /** Website forms: listed on the admin page, which can pause or resume them. */
+  forms?: FormStore;
   runApproval?: (p: PendingApproval) => Promise<string>;
 }
 
@@ -388,6 +391,7 @@ ${invites.length ? `<h2>Pending invite links</h2><div class="card">${inviteCards
 ${digestCard()}
 ${approvalsCard()}
 ${signaturesCard()}
+${formsCard()}
 <h2>Claude connections</h2>
 <div class="card">${families.length ? familyCards : '<p class="muted">No Claude client is connected yet. Add this server as a custom connector in claude.ai.</p>'}
 <form method="post" action="/admin/revoke-claude"><p><button class="danger" type="submit">Disconnect all Claude sessions</button> <span class="muted">Claude will have to sign in again. Use this if a device is lost.</span></p></form></div>
@@ -766,6 +770,33 @@ ${items || '<p class="muted">No requests yet.</p>'}
     d.log.info('approved recipients forgotten', { count: n });
     res.redirect(303, '/admin');
   });
+
+  r.post('/admin/forms/:id', requireOwner, form, (req, res) => {
+    const f = d.forms?.byId(String(req.params['id']));
+    const to = str((req.body as Record<string, unknown>)['status']);
+    if (f && f.status !== 'pending' && (to === 'paused' || to === 'active')) {
+      d.forms!.setStatus(f.id, to);
+      d.log.info('form status changed', { form: f.id, status: to });
+    }
+    res.redirect(303, '/admin');
+  });
+
+  function formsCard(): string {
+    const list = d.forms?.list() ?? [];
+    if (!list.length) return '';
+    const rows = list
+      .map((f) => {
+        const c = f.config;
+        const state = f.status === 'active' ? '<span class="badge ok">on</span>' : f.status === 'paused' ? '<span class="badge warn">paused</span>' : '<span class="badge">waiting for approval</span>';
+        const button =
+          f.status === 'pending'
+            ? ''
+            : `<form method="post" action="/admin/forms/${esc(f.id)}" style="display:inline"><input type="hidden" name="status" value="${f.status === 'active' ? 'paused' : 'active'}"><button type="submit">${f.status === 'active' ? 'Pause' : 'Resume'}</button></form>`;
+        return `<div class="item"><div class="item-head"><strong>${esc(c.name)}</strong> ${state}</div><div class="muted">${esc(c.origins.join(', '))} → ${esc(c.spreadsheetTitle)} · ${esc(c.sheet)} · ${f.submissions} entr${f.submissions === 1 ? 'y' : 'ies'}${f.lastAt ? `, last ${esc(fmtTime(f.lastAt))}` : ''}</div>${button}</div>`;
+      })
+      .join('');
+    return `<h2>Website forms</h2><div class="card"><p class="muted">Forms on your sites that add a row to a sheet. Each can only append to its own tab. Paused forms answer that they are closed.</p>${rows}</div>`;
+  }
 
   function signaturesCard(): string {
     const list = d.signatures?.list() ?? [];

@@ -10,6 +10,7 @@ import type { ToolContext, ToolDefinition } from '../registry.js';
 import { sendRaw, SERVICE } from './gmail.js';
 import { gmailWebUrl } from './gmail-identity.js';
 import { readDraft } from './gmail-schedule.js';
+import { prepareSheet } from '../../forms/submit.js';
 
 export class ApprovalRunError extends Error {}
 
@@ -48,6 +49,14 @@ export async function runApproval(ctx: ToolContext, tools: readonly ToolDefiniti
       if (!approved.signatures) throw new ApprovalRunError('This server keeps no signatures.');
       approved.signatures.save({ account: p.account, name: action.name, useFor: action.useFor, fields: action.fields, html: action.html, text: action.text });
       outcome = `Saved. Claude adds it to an email when you ask, with signature "${action.name}".`;
+      break;
+    }
+    case 'form': {
+      const form = approved.forms?.byId(action.id);
+      if (!form) throw new ApprovalRunError('This form was removed meanwhile: nothing was done.');
+      await prepareSheet(approved, form.account, form.config);
+      approved.forms!.setStatus(form.id, 'active');
+      outcome = `The form is on: each entry from ${form.config.origins.join(', ')} becomes a row in "${form.config.spreadsheetTitle}", tab ${form.config.sheet}.`;
       break;
     }
     case 'tool': {

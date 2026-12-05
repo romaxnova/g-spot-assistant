@@ -58,7 +58,8 @@ export type ApprovalAction =
       entries: { account: string; draft_id: string; message_id: string; send_at: number; approved_sensitive: boolean; allow_placeholders: boolean }[];
     }
   | { kind: 'tool'; tool: string; args: Record<string, unknown> }
-  | { kind: 'signature'; name: string; useFor: string; fields: SignatureFields; html: string; text: string };
+  | { kind: 'signature'; name: string; useFor: string; fields: SignatureFields; html: string; text: string }
+  | { kind: 'form'; id: string };
 
 export interface PendingApproval {
   id: string;

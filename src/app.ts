@@ -27,6 +27,9 @@ import { runApproval } from './mcp/tools/approval-run.js';
 import type { ApprovalStore } from './security/approvals.js';
 import type { RecentRisk } from './security/signals.js';
 import type { SignatureStore } from './signatures/store.js';
+import type { FormStore } from './forms/store.js';
+import { submitAnswer } from './forms/submit.js';
+import { formsRouter } from './web/forms.js';
 import type { ToolContext, ToolDefinition } from './mcp/registry.js';
 import { UploadStore } from './uploads.js';
 import { FollowupStore } from './followups/store.js';
@@ -63,6 +66,8 @@ export interface AppDeps {
   recentRisk?: RecentRisk;
   /** Saved email signatures; their pictures are served at /sig/<id>.png. */
   signatures?: SignatureStore;
+  /** Website forms writing into sheets (sheets_form_create), answered at /forms/<key>. */
+  forms?: FormStore;
   /** The daily follow-up digest (settings on the admin page); settings in a throwaway in-memory database when not given (tests). */
   digest?: DigestScheduler;
   /** Sharing this server's Google key with friends' servers (SHARE_GOOGLE_KEY). */
@@ -101,7 +106,7 @@ export function createApp(d: AppDeps): Express {
   // ---- MCP endpoint ----
   const uploads = d.uploads ?? new UploadStore();
   const followups = d.followups ?? new FollowupStore(openDatabase(':memory:'), [config.encryptionKey]);
-  const ctx: ToolContext = { config, accounts: d.accounts, google: d.googleClient, log, uploads, followups, sensitive: d.sensitive, schedules: d.schedules, ...(d.ocrCache ? { ocrCache: d.ocrCache } : {}), ...(d.approvals ? { approvals: d.approvals } : {}), ...(d.recentRisk ? { recentRisk: d.recentRisk } : {}), ...(d.signatures ? { signatures: d.signatures } : {}) };
+  const ctx: ToolContext = { config, accounts: d.accounts, google: d.googleClient, log, uploads, followups, sensitive: d.sensitive, schedules: d.schedules, ...(d.ocrCache ? { ocrCache: d.ocrCache } : {}), ...(d.approvals ? { approvals: d.approvals } : {}), ...(d.recentRisk ? { recentRisk: d.recentRisk } : {}), ...(d.signatures ? { signatures: d.signatures } : {}), ...(d.forms ? { forms: d.forms } : {}) };
   const digest = d.digest ?? new DigestScheduler(new DigestSettingsStore(openDatabase(':memory:'), config.defaultTimezone), () => ctx, log);
   ctx.digest = digest;
   const mcp = express.Router();
@@ -151,12 +156,15 @@ export function createApp(d: AppDeps): Express {
   // ---- One-time upload links for files from Claude's code sandbox (capability URLs, no cookie or bearer) ----
   app.use('/upload', uploadRouter(uploads, log));
 
+  // ---- Website forms that append rows to a sheet (public, by key; only their own sites may send them) ----
+  app.use(formsRouter({ forms: d.forms, submit: d.forms ? (form, answers) => submitAnswer(ctx, form, answers) : undefined, log }));
+
   // ---- Shared Google key: friends' servers ask for it and their sign-ins come back through here; or this server asks ----
   if (d.keyHub) app.use(hubRouter(d.keyHub, log));
   if (d.keyMember) app.use(memberRouter(d.keyMember));
 
   // ---- Browser pages ----
-  app.use(createWebRouter({ ...d, digest, approvals: d.approvals, recentRisk: d.recentRisk, signatures: d.signatures, runApproval: d.approvals ? (p) => runApproval(ctx, d.tools, p) : undefined }));
+  app.use(createWebRouter({ ...d, digest, approvals: d.approvals, recentRisk: d.recentRisk, signatures: d.signatures, forms: d.forms, runApproval: d.approvals ? (p) => runApproval(ctx, d.tools, p) : undefined }));
 
   app.use((_req, res) => {
     res.status(404).type('text/plain').send('Not found');
@@ -290,7 +298,11 @@ export function loggablePath(originalUrl: string): string {
   }
   path = segments.join('/') || '/';
   if (!path.startsWith('/')) path = `/${path}`;
-  return path.replace(/^\/+key-share\/+proof\/+[^/]+/i, '/key-share/proof/:id').replace(/^\/+link\/+[^/]+/i, '/link/:token').replace(/^\/+upload\/+[^/]+/i, '/upload/:token').slice(0, 200);
+  return path.replace(/^\/+key-share\/+proof\/+[^/]+/i, '/key-share/proof/:id').replace(/^\/+link\/+[^/]+/i, '/link/:token').replace(/^\/+upload\/+[^/]+/i, '/upload/:token')
+    .replace(/^\/+approve\/+[^/]+/i, '/approve/:token')
+    .replace(/^\/+forms\/+[^/]+/i, '/forms/:key')
+    .replace(/^\/+sig\/+[^/]+/i, '/sig/:id')
+    .slice(0, 200);
 }
 
 function requestLogger(log: Logger) {

@@ -17,6 +17,7 @@ import type { ScheduledSendStore } from '../mail/scheduled-store.js';
 import type { ApprovalStore } from '../security/approvals.js';
 import type { RecentRisk } from '../security/signals.js';
 import type { SignatureStore } from '../signatures/store.js';
+import type { FormStore } from '../forms/store.js';
 
 export interface ToolContext {
   config: Config;
@@ -41,6 +42,8 @@ export interface ToolContext {
   recentRisk?: RecentRisk;
   /** Professional email signatures kept by the connector (gmail_signature_*), added to emails on request. */
   signatures?: SignatureStore;
+  /** Website forms that write into sheets (sheets_form_*). */
+  forms?: FormStore;
   /** Set only when the owner approved this exact call on the approval page: the new-recipient check lets it through. */
   approval?: { id: string };
 }
