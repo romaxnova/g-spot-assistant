@@ -5,6 +5,7 @@
  * drafts.update, so formatting, images pasted into the text, other
  * attachments, the thread and reply headers and the sender alias survive.
  */
+import { signatureChoice } from './gmail-signatures.js';
 import * as z from 'zod';
 import { GoogleApiError } from '../../google/client.js';
 import { accountParam, defineTool, errorResult, jsonResult, type ToolDefinition } from '../registry.js';
@@ -179,7 +180,7 @@ export const gmailUpdateDraft: ToolDefinition = defineTool({
         const signed = withSignature(
           { text: args.body_text ?? cleanText(htmlToText(args.body_html ?? '')), html: args.body_html },
           await gmailIdentity(ctx, args.account),
-          args.signature ?? true,
+          signatureChoice(ctx, args.account, args.signature),
           from,
         );
         signatureAdded = signed.added;

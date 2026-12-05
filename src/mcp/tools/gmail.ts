@@ -6,6 +6,7 @@
  * Outputs are flattened, snake_cased and clipped so they stay small in
  * claude.ai's context. Nothing here logs message content.
  */
+import { signatureChoice } from './gmail-signatures.js';
 import { randomBytes } from 'node:crypto';
 import * as z from 'zod';
 import type { CallToolResult } from '@modelcontextprotocol/server';
@@ -398,9 +399,11 @@ export const optionalAddresses = (what: string) => z.array(z.string().min(1)).op
 const bodyTextParam = z.string().describe('Plain-text body (UTF-8). Always sent, even when body_html is given, as the text alternative.');
 const bodyHtmlParam = z.string().optional().describe('Optional HTML body; sent as multipart/alternative together with body_text.');
 export const signatureParam = z
-  .boolean()
+  .union([z.boolean(), z.string().min(1).max(30)])
   .optional()
-  .describe("Add the account's Gmail signature below the text, as Gmail's composer does (default true; nothing is added when the account has none or the text already contains it). list_accounts shows each account's signature: do not type it yourself.");
+  .describe(
+    "true (default): the account's Gmail signature below the text, as Gmail's composer does (nothing is added when the account has none or the text already contains it). false: none. A name such as \"pro\": that saved professional signature instead (gmail_signature_list; list_accounts shows them with what each is for), for emails about that work; offer it then, personal emails go without. Never type a signature yourself.",
+  );
 
 // ---------------------------------------------------------------------------
 // gmail_search
@@ -826,7 +829,7 @@ const gmailSend = defineTool({
     const replyTo = singleRecipient(args.reply_to, 'reply_to');
     const files = await outgoingAttachments(ctx, args.account, args.attachments);
     const identity = await gmailIdentity(ctx, args.account);
-    const body = withSignature({ text: args.body_text, html: args.body_html }, identity, args.signature ?? true);
+    const body = withSignature({ text: args.body_text, html: args.body_html }, identity, signatureChoice(ctx, args.account, args.signature));
     const mime = buildMimeMessage({ from: fromHeader(identity), to, cc, bcc, replyTo, subject: args.subject, text: body.text, html: body.html, attachments: files });
     const held = await holdForReview(ctx, args.account, identity.email, sensitiveRecipients(ctx, addressesOf([...to, ...cc, ...bcc])), {
       mime,
@@ -883,7 +886,7 @@ const gmailReply = defineTool({
     const reply = replyContext(original, identity.email, args.reply_all ?? false, identity.addresses);
     if (!reply.to.length) return errorResult('Could not determine a recipient: the original message has no From or Reply-To header.');
     const files = await outgoingAttachments(ctx, args.account, args.attachments);
-    const body = withSignature({ text: args.body_text, html: args.body_html }, identity, args.signature ?? true);
+    const body = withSignature({ text: args.body_text, html: args.body_html }, identity, signatureChoice(ctx, args.account, args.signature));
     const mime = buildMimeMessage({
       from: fromHeader(identity),
       to: reply.to,
@@ -971,7 +974,7 @@ const gmailForward = defineTool({
     const original = await getMessage(ctx, args.account, args.message_id, 'full');
     const body = extractBody(original.payload);
     // The signature goes under the note and above the forwarded message, as in Gmail's composer.
-    const note = withSignature({ text: args.note?.trim() ?? '' }, identity, args.signature ?? true);
+    const note = withSignature({ text: args.note?.trim() ?? '' }, identity, signatureChoice(ctx, args.account, args.signature));
     const text = [note.text.trim(), forwardedBlock(original, bodyText(body, false).text)].filter(Boolean).join('\n\n');
     // Images embedded in the original HTML are not re-attached: the forward carries the text version, where they would only be clutter.
     const realAttachments = body.attachments.filter((a) => !a.embedded);
@@ -1049,7 +1052,7 @@ const gmailCreateDraft = defineTool({
     const subject = args.subject ?? reply?.subject;
     if (subject === undefined) return errorResult('Provide a subject (or a reply_to_message_id to reuse the original subject).');
     const files = await outgoingAttachments(ctx, args.account, args.attachments);
-    const body = withSignature({ text: args.body_text, html: args.body_html }, identity, args.signature ?? true);
+    const body = withSignature({ text: args.body_text, html: args.body_html }, identity, signatureChoice(ctx, args.account, args.signature));
     const mime = buildMimeMessage({
       from: fromHeader(identity),
       to,

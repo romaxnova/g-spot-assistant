@@ -44,6 +44,12 @@ export async function runApproval(ctx: ToolContext, tools: readonly ToolDefiniti
       outcome = `Scheduled: it goes out at ${p.summary.fields.find(([k]) => k === 'When')?.[1] ?? 'the time asked'}.`;
       break;
     }
+    case 'signature': {
+      if (!approved.signatures) throw new ApprovalRunError('This server keeps no signatures.');
+      approved.signatures.save({ account: p.account, name: action.name, useFor: action.useFor, fields: action.fields, html: action.html, text: action.text });
+      outcome = `Saved. Claude adds it to an email when you ask, with signature "${action.name}".`;
+      break;
+    }
     case 'tool': {
       const def = tools.find((t) => t.name === action.tool);
       if (!def) throw new ApprovalRunError(`This server no longer has ${action.tool}.`);

@@ -5,6 +5,7 @@
 import { combine, compress, editPages, split, type CombinePart, type InputFile, type OpResult, type PageEdit, type PhotoLayout } from './edit.js';
 import { fill, inspect, type FillParams } from './layout.js';
 import { PdfOpError } from './pages.js';
+import { signatureImage, type SignatureShape } from './sigimage.js';
 
 export type PdfJob =
   | { op: 'combine'; parts: CombinePart[]; layout: PhotoLayout }
@@ -12,7 +13,8 @@ export type PdfJob =
   | { op: 'split'; ranges?: string[]; every?: number }
   | { op: 'compress'; quality: 'high' | 'standard' | 'small' }
   | { op: 'inspect'; pages?: string; maxChars: number }
-  | { op: 'fill'; fill: FillParams };
+  | { op: 'fill'; fill: FillParams }
+  | { op: 'signature_image'; shape: SignatureShape; size: number };
 
 export async function runJob(job: PdfJob, inputs: InputFile[]): Promise<OpResult> {
   const one = () => {
@@ -32,5 +34,9 @@ export async function runJob(job: PdfJob, inputs: InputFile[]): Promise<OpResult
       return inspect(one(), job.pages, job.maxChars);
     case 'fill':
       return fill(one(), job.fill);
+    case 'signature_image': {
+      const img = signatureImage(one().data, one().name, job.shape, job.size);
+      return { outputs: [{ data: img.data, pages: 0 }], notes: [], info: { width: img.width, height: img.height } };
+    }
   }
 }
