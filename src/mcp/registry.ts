@@ -15,6 +15,7 @@ import type { DigestScheduler } from '../followups/digest.js';
 import type { SensitiveContactsStore } from '../contacts/sensitive-store.js';
 import type { ScheduledSendStore } from '../mail/scheduled-store.js';
 import type { ApprovalStore } from '../security/approvals.js';
+import type { RecentRisk } from '../security/signals.js';
 
 export interface ToolContext {
   config: Config;
@@ -35,6 +36,8 @@ export interface ToolContext {
   ocrCache?: OcrCache;
   /** Actions to new recipients waiting for the owner's approval, and the recipients already known. */
   approvals?: ApprovalStore;
+  /** Open for 30 minutes after Claude read a message that tried to steer it or asked for a code: first contacts then wait for approval. */
+  recentRisk?: RecentRisk;
   /** Set only when the owner approved this exact call on the approval page: the new-recipient check lets it through. */
   approval?: { id: string };
 }

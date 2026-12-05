@@ -1,8 +1,10 @@
 /**
- * The check every outgoing tool makes before acting: are all recipients
- * people this account has written to before? If one is new, the action is
- * kept for the owner's approval (security/approvals.ts) and Claude gets the
- * link to give them instead of a result.
+ * The check every outgoing tool makes before acting. Sends to anyone go out
+ * as usual, except for 30 minutes after Claude read a message that tried to
+ * steer it or asked for a code (ctx.recentRisk): then a first contact with
+ * someone this account never wrote to is kept for the owner's approval
+ * (security/approvals.ts) and Claude gets the link to give them instead of a
+ * result. Opening a file to anyone with the link always waits.
  *
  * Known: the owner's own linked addresses, recipients approved before, and
  * anyone found in the account's sent mail (one Gmail search per address,
@@ -54,8 +56,8 @@ export async function newRecipients(ctx: ToolContext, account: string, recipient
 }
 
 /**
- * Keeps the action for approval when a recipient is new, returning what Claude tells the user;
- * undefined when it may go ahead (all known, the check is off, or this is the approved run itself).
+ * Keeps the action for approval when a recipient is new while the recent-risk window is open (or always, for
+ * `always`), returning what Claude tells the user; undefined when it may go ahead.
  */
 export async function holdForNewRecipients(
   ctx: ToolContext,
@@ -69,6 +71,7 @@ export async function holdForNewRecipients(
   },
 ): Promise<CallToolResult | undefined> {
   if (!ctx.approvals || !ctx.config.newRecipientApproval || ctx.approval) return undefined;
+  if (!p.always && !ctx.recentRisk?.active()) return undefined;
   const fresh = p.always ? [p.always] : await newRecipients(ctx, p.account, p.recipients);
   if (!fresh.length) return undefined;
   const { token, expiresAt } = ctx.approvals.create({
@@ -85,10 +88,12 @@ export async function holdForNewRecipients(
     done: false,
     why: p.always
       ? `This opens the file to ${p.always}: that waits for the user's own approval, so a message from a stranger cannot make Claude publish the user's files.`
-      : `This account has never written to ${who}: a first ${p.summary.action.toLowerCase()} to someone new waits for the user's own approval, so a message from a stranger cannot make Claude send the user's mail or files anywhere.`,
+      : `Claude read a message in the last 30 minutes that tried to give it instructions or asked for a code, and this account has never written to ${who}. Until that passes, a first ${p.summary.action.toLowerCase()} to someone new waits for the user's own tap, so that message cannot make Claude send the user's mail or files away.`,
     approve_url: url,
     expires_at: new Date(expiresAt).toISOString(),
-    for_the_user: `This is a first contact with ${who}. Open this link to check it and send it: ${url}`,
+    for_the_user: p.always
+      ? `Open this link to check it and confirm: ${url}`
+      : `A message I read earlier looked like an attempt to manipulate me, so this first contact with ${who} needs your OK. Open this link to check it and send it: ${url}`,
     note: "Nothing was done. Only the user's tap on the link does it: give them the link; do not retry, rephrase or use another tool to get around it. Once approved, later messages to the same people go out directly.",
   });
 }

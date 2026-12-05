@@ -19,6 +19,7 @@ import { SqliteUploadVault, UploadStore } from './uploads.js';
 import { FollowupStore } from './followups/store.js';
 import { SensitiveContactsStore } from './contacts/sensitive-store.js';
 import { ApprovalStore } from './security/approvals.js';
+import { RecentRisk } from './security/signals.js';
 import { ScheduledSendStore } from './mail/scheduled-store.js';
 import { ScheduledSender } from './mcp/tools/gmail-schedule.js';
 import { DigestScheduler, DigestSettingsStore } from './followups/digest.js';
@@ -81,13 +82,14 @@ function main(): void {
   // The daily follow-up digest, put into an inbox at the time chosen on the admin page (off until enabled there).
   const sensitive = new SensitiveContactsStore(db, [config.encryptionKey, config.encryptionKeyPrevious]);
   const approvals = new ApprovalStore(db, [config.encryptionKey, config.encryptionKeyPrevious]);
+  const recentRisk = new RecentRisk();
   if (sensitive.unreadable) log.warn('no configured key opens the list of sensitive contacts: it is kept, unseen, until TOKEN_ENCRYPTION_KEY or TOKEN_ENCRYPTION_KEY_PREVIOUS opens it again');
   const schedules = new ScheduledSendStore(db);
   const ocrCache = new OcrCache(db, [config.encryptionKey, config.encryptionKeyPrevious]);
-  const toolCtx: ToolContext = { config, accounts, google: googleClient, log, uploads, followups, sensitive, schedules, ocrCache, approvals };
+  const toolCtx: ToolContext = { config, accounts, google: googleClient, log, uploads, followups, sensitive, schedules, ocrCache, approvals, recentRisk };
   const digest = new DigestScheduler(new DigestSettingsStore(db, config.defaultTimezone), () => toolCtx, log);
   toolCtx.digest = digest;
-  const app = createApp({ config, log, accounts, store, clients, provider, googleAuth, googleClient, tools: allTools, uploads, followups, sensitive, schedules, ocrCache, approvals, digest, keyHub, keyMember });
+  const app = createApp({ config, log, accounts, store, clients, provider, googleAuth, googleClient, tools: allTools, uploads, followups, sensitive, schedules, ocrCache, approvals, recentRisk, digest, keyHub, keyMember });
   // Express 5 calls this callback on failure too (e.g. port already in use), passing the error.
   const server = app.listen(config.port, '0.0.0.0', (err?: Error) => {
     if (err) {
