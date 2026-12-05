@@ -98,6 +98,29 @@ export async function holdForNewRecipients(
   });
 }
 
+/**
+ * Keeps an action that is not about recipients (saving a signature) for the owner's approval, whatever the
+ * recent-risk window; undefined when there is no approval store or this is the approved run itself.
+ */
+export function holdForOwner(
+  ctx: ToolContext,
+  p: { account: string; summary: Omit<ApprovalSummary, 'newRecipients' | 'doLabel'>; action: ApprovalAction; done: string; forTheUser: string },
+): CallToolResult | undefined {
+  if (!ctx.approvals || ctx.approval) return undefined;
+  const { token, expiresAt } = ctx.approvals.create({ account: p.account, recipients: [], summary: { ...p.summary, newRecipients: [], doLabel: p.done }, action: p.action });
+  const url = `${ctx.config.baseUrl.origin}/approve/${token}`;
+  ctx.log.info('held for approval', { alias: p.account, action: p.summary.action });
+  return jsonResult({
+    held_for_approval: true,
+    done: false,
+    why: 'The user sees it rendered and saves it with one tap, so nothing Claude read can slip a link into it.',
+    approve_url: url,
+    expires_at: new Date(expiresAt).toISOString(),
+    for_the_user: `${p.forTheUser}${url}`,
+    note: "Not saved yet: only the user's tap on the link saves it. Give them the link; to change something, call the tool again (a new link replaces this one).",
+  });
+}
+
 /** What the owner sees for an email: recipients, subject, the text, attached files. */
 export function emailSummary(
   action: string,

@@ -7,6 +7,8 @@ import assert from 'node:assert/strict';
 import type { Server } from 'node:http';
 import { createApp } from '../app.js';
 import { RecentRisk, REMOVED_MARK } from './signals.js';
+import { SignatureStore } from '../signatures/store.js';
+import { encodePng } from '../mcp/pdf/sigimage.js';
 import { AuthStore } from '../auth/store.js';
 import { ClientRegistry } from '../auth/clients.js';
 import { ConnectorOAuthProvider } from '../auth/provider.js';
@@ -156,17 +158,18 @@ test('with NEW_RECIPIENT_APPROVAL=off nothing is held', async () => {
 const ORIGIN = 'http://localhost';
 let server: Server;
 let base: string;
-let ctx: TestContext & { approvals: ApprovalStore; recentRisk: RecentRisk };
+let ctx: TestContext & { approvals: ApprovalStore; recentRisk: RecentRisk; signatures: SignatureStore };
 let cookie: string;
 
 before(async () => {
-  ctx = context();
+  const plain = context();
+  ctx = Object.assign(plain, { signatures: new SignatureStore(plain.db, [plain.config.encryptionKey]) });
   const config = ctx.config;
   const store = new AuthStore(ctx.db);
   const clients = new ClientRegistry(store, { allowedRedirectUris: config.allowedRedirectUris, cimdAllowedHosts: config.cimdAllowedHosts, dcrEnabled: config.dcrEnabled }, silentLogger);
   const provider = new ConnectorOAuthProvider(store, clients, { mcpUrl: config.mcpUrl, consentPath: '/consent', accessTokenTtlSeconds: 3600, refreshTokenTtlSeconds: 86400 }, silentLogger);
   const googleAuth = new GoogleAuth({ clientId: 'id', clientSecret: 'secret', redirectUri: `${ORIGIN}/auth/google/callback` }, async () => new Response('{}'));
-  const app = createApp({ config, log: silentLogger, accounts: ctx.accounts, store, clients, provider, googleAuth, googleClient: ctx.google, tools: allTools, followups: ctx.followups, approvals: ctx.approvals, recentRisk: ctx.recentRisk });
+  const app = createApp({ config, log: silentLogger, accounts: ctx.accounts, store, clients, provider, googleAuth, googleClient: ctx.google, tools: allTools, followups: ctx.followups, approvals: ctx.approvals, recentRisk: ctx.recentRisk, signatures: ctx.signatures });
   await new Promise<void>((resolve) => {
     server = app.listen(0, '127.0.0.1', () => resolve());
   });
@@ -207,4 +210,29 @@ test('the approval page: owner only, shows what goes out, sends once; refused an
   assert.equal((await get('/approve/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', { cookie })).status, 404);
   const admin = await (await get('/admin', { cookie })).text();
   assert.match(admin, /First contacts/);
+});
+
+test('signature pages: the preview is shown rendered for approval and owner-only afterwards; pictures are public by id', async () => {
+  const png = encodePng({ data: new Uint8Array(4).fill(200), width: 1, height: 1 });
+  const id = ctx.signatures.addImage('me', png);
+  const held = resultJson<{ approve_url: string }>(
+    await runTool(tool('gmail_signature_save'), { account: 'me', use_for: 'work emails', full_name: 'Ann <Lee>', links: [{ url: 'instagram.com/ann' }] }, ctx),
+  );
+  const path = new URL(held.approve_url).pathname;
+  const page = await (await get(path, { cookie })).text();
+  assert.match(page, /class="card sig"><table/, 'rendered, not shown as text');
+  assert.match(page, /Ann &lt;Lee&gt;/);
+  assert.match(page, />Save the signature</);
+  assert.doesNotMatch(page, /never written to/);
+  assert.equal((await post(path, 'send', { cookie, origin: ORIGIN })).status, 303);
+  const v = ctx.signatures.active('me', 'pro')!;
+  assert.equal((await get(`/admin/signature/${v.id}`)).status, 302, 'owner only');
+  assert.match(await (await get(`/admin/signature/${v.id}`, { cookie })).text(), /Create new and paste it/);
+  assert.match(await (await get('/admin', { cookie })).text(), /Email signatures/);
+  const img = await get(`/sig/${id}.png`);
+  assert.equal(img.status, 200, 'no sign-in: mail clients fetch it');
+  assert.equal(img.headers.get('content-type'), 'image/png');
+  assert.deepEqual(new Uint8Array(await img.arrayBuffer()), png);
+  assert.equal((await get('/sig/AAAAAAAAAAAAAAAAAAAAAAAA.png')).status, 404);
+  assert.equal((await get(`/sig/${id}.jpg`)).status, 404);
 });

@@ -23,6 +23,7 @@ import { esc, fmtTime, page } from './html.js';
 import { memoryReport } from '../memory.js';
 import type { ApprovalStore, PendingApproval } from '../security/approvals.js';
 import type { RecentRisk } from '../security/signals.js';
+import type { SignatureStore } from '../signatures/store.js';
 
 export interface WebDeps {
   keyHub?: KeyShareHub;
@@ -40,6 +41,8 @@ export interface WebDeps {
   approvals?: ApprovalStore;
   /** Open after a risky read; the admin page shows it and can close it. */
   recentRisk?: RecentRisk;
+  /** Saved email signatures: their pictures are public at /sig/<id>.png, their previews owner-only. */
+  signatures?: SignatureStore;
   runApproval?: (p: PendingApproval) => Promise<string>;
 }
 
@@ -384,6 +387,7 @@ ${invites.length ? `<h2>Pending invite links</h2><div class="card">${inviteCards
 <h2>Follow-up digest</h2>
 ${digestCard()}
 ${approvalsCard()}
+${signaturesCard()}
 <h2>Claude connections</h2>
 <div class="card">${families.length ? familyCards : '<p class="muted">No Claude client is connected yet. Add this server as a custom connector in claude.ai.</p>'}
 <form method="post" action="/admin/revoke-claude"><p><button class="danger" type="submit">Disconnect all Claude sessions</button> <span class="muted">Claude will have to sign in again. Use this if a device is lost.</span></p></form></div>
@@ -668,14 +672,19 @@ ${items || '<p class="muted">No requests yet.</p>'}
     const s = p.summary;
     const rows = [['From', s.from] as [string, string], ...s.fields].map(([k, v]) => `<tr><th>${esc(k)}</th><td>${esc(v)}</td></tr>`).join('');
     const files = s.files?.length ? `<p><strong>Attached:</strong> ${s.files.map(esc).join(', ')}</p>` : '';
-    const body = s.body?.trim() ? `<pre class="mail">${esc(s.body)}</pre>` : '';
+    // previewHtml is built by the connector from escaped, checked values (signatures/template.ts), never from input as is.
+    const body = s.previewHtml ? `<div class="card sig">${s.previewHtml}</div>` : s.body?.trim() ? `<pre class="mail">${esc(s.body)}</pre>` : '';
     const status =
       p.status === 'pending'
-        ? `<form method="post" action="${esc(post)}"><p><button class="primary" type="submit" name="decision" value="send">${esc(s.action === 'Share a Drive file' ? 'Share' : s.action === 'Calendar invitation' ? 'Create the event' : s.action === 'Scheduled send' ? 'Schedule' : 'Send')}</button> <button class="danger" type="submit" name="decision" value="refuse">Refuse</button></p></form><p class="muted">This link works until ${esc(fmtTime(p.expiresAt))}. Refuse if you did not ask for this, or if anything here is not what you wanted.</p>`
+        ? `<form method="post" action="${esc(post)}"><p><button class="primary" type="submit" name="decision" value="send">${esc(s.doLabel ?? (s.action === 'Share a Drive file' ? 'Share' : s.action === 'Calendar invitation' ? 'Create the event' : s.action === 'Scheduled send' ? 'Schedule' : 'Send'))}</button> <button class="danger" type="submit" name="decision" value="refuse">Refuse</button></p></form><p class="muted">This link works until ${esc(fmtTime(p.expiresAt))}. Refuse if you did not ask for this, or if anything here is not what you wanted.</p>`
         : `<div class="alert ${p.status === 'done' ? 'ok' : 'error'}">${esc(p.status === 'refused' ? 'Refused: nothing was sent.' : (p.outcome ?? (p.status === 'done' ? 'Done.' : 'It failed.')))}</div>`;
     return page({
       title: `Approve: ${s.action}`,
-      body: `<div class="card"><p>Claude asked to do this, and it involves ${s.newRecipients.length === 1 ? 'someone' : 'people'} this account has never written to: <strong>${s.newRecipients.map(esc).join(', ')}</strong>. Check that you asked for it and that it is right.</p>
+      body: `<div class="card"><p>${
+        s.intro
+          ? esc(s.intro)
+          : `Claude asked to do this, and it involves ${s.newRecipients.length === 1 ? 'someone' : 'people'} this account has never written to: <strong>${s.newRecipients.map(esc).join(', ')}</strong>. Check that you asked for it and that it is right.`
+      }</p>
 <table>${rows}</table>${files}${body}${status}</div><p><a href="/admin">Admin</a></p>`,
       signedInAs,
     });
@@ -727,6 +736,26 @@ ${items || '<p class="muted">No requests yet.</p>'}
     if (p) await decide(p, str((req.body as Record<string, unknown>)['decision']));
     res.redirect(303, '/admin');
   });
+  // Signature pictures: public (mail clients and Gmail's image proxy fetch them), by a long random id; never change.
+  r.get('/sig/:file', (req, res) => {
+    const id = /^([A-Za-z0-9_-]{20,40})\.png$/.exec(String(req.params['file']))?.[1];
+    const png = id ? d.signatures?.image(id) : undefined;
+    if (!png) return res.status(404).type('text/plain').send('Not found');
+    res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+    res.type('image/png').send(png);
+  });
+  r.get('/admin/signature/:id', requireOwner, (req, res) => {
+    const v = d.signatures?.byId(String(req.params['id']));
+    if (!v) return fail(res, 404, 'This signature version is gone (deleted, or replaced long ago).', req.session?.email);
+    res.send(
+      page({
+        title: `Signature "${v.name}"`,
+        body: `<div class="card"><p class="muted">${esc(v.account)} · for ${esc(v.useFor)} · ${esc(fmtTime(v.createdAt))}</p><div class="card sig">${v.html}</div>
+<p class="muted">Claude adds it to an email when you ask (signature "${esc(v.name)}"). To use it also when you write in Gmail yourself: select the signature above, copy it, then in Gmail open Settings › See all settings › Signature › Create new and paste it; in a new email the pen icon picks it.</p></div><p><a href="/admin">Admin</a></p>`,
+        signedInAs: req.session?.email,
+      }),
+    );
+  });
   r.post('/admin/approvals/clear-risk', approvalsOn, requireOwner, form, (_req, res) => {
     d.recentRisk?.clear();
     d.log.info('recent risk cleared');
@@ -737,6 +766,13 @@ ${items || '<p class="muted">No requests yet.</p>'}
     d.log.info('approved recipients forgotten', { count: n });
     res.redirect(303, '/admin');
   });
+
+  function signaturesCard(): string {
+    const list = d.signatures?.list() ?? [];
+    if (!list.length) return '';
+    const rows = list.map((v) => `<p><a href="/admin/signature/${esc(v.id)}">${esc(v.name)}</a> <span class="muted">${esc(v.account)} · for ${esc(v.useFor)}</span></p>`).join('');
+    return `<h2>Email signatures</h2><div class="card"><p class="muted">Added by Claude to the emails you ask for. Ask Claude to change, restore or delete one.</p>${rows}</div>`;
+  }
 
   function approvalsCard(): string {
     if (!d.approvals || !d.runApproval) return '';

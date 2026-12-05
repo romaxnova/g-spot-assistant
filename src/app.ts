@@ -26,6 +26,7 @@ import { createMcpServer } from './mcp/server.js';
 import { runApproval } from './mcp/tools/approval-run.js';
 import type { ApprovalStore } from './security/approvals.js';
 import type { RecentRisk } from './security/signals.js';
+import type { SignatureStore } from './signatures/store.js';
 import type { ToolContext, ToolDefinition } from './mcp/registry.js';
 import { UploadStore } from './uploads.js';
 import { FollowupStore } from './followups/store.js';
@@ -60,6 +61,8 @@ export interface AppDeps {
   approvals?: ApprovalStore;
   /** Shared with the tool context: first contacts wait for approval while it is open. */
   recentRisk?: RecentRisk;
+  /** Saved email signatures; their pictures are served at /sig/<id>.png. */
+  signatures?: SignatureStore;
   /** The daily follow-up digest (settings on the admin page); settings in a throwaway in-memory database when not given (tests). */
   digest?: DigestScheduler;
   /** Sharing this server's Google key with friends' servers (SHARE_GOOGLE_KEY). */
@@ -98,7 +101,7 @@ export function createApp(d: AppDeps): Express {
   // ---- MCP endpoint ----
   const uploads = d.uploads ?? new UploadStore();
   const followups = d.followups ?? new FollowupStore(openDatabase(':memory:'), [config.encryptionKey]);
-  const ctx: ToolContext = { config, accounts: d.accounts, google: d.googleClient, log, uploads, followups, sensitive: d.sensitive, schedules: d.schedules, ...(d.ocrCache ? { ocrCache: d.ocrCache } : {}), ...(d.approvals ? { approvals: d.approvals } : {}), ...(d.recentRisk ? { recentRisk: d.recentRisk } : {}) };
+  const ctx: ToolContext = { config, accounts: d.accounts, google: d.googleClient, log, uploads, followups, sensitive: d.sensitive, schedules: d.schedules, ...(d.ocrCache ? { ocrCache: d.ocrCache } : {}), ...(d.approvals ? { approvals: d.approvals } : {}), ...(d.recentRisk ? { recentRisk: d.recentRisk } : {}), ...(d.signatures ? { signatures: d.signatures } : {}) };
   const digest = d.digest ?? new DigestScheduler(new DigestSettingsStore(openDatabase(':memory:'), config.defaultTimezone), () => ctx, log);
   ctx.digest = digest;
   const mcp = express.Router();
@@ -153,7 +156,7 @@ export function createApp(d: AppDeps): Express {
   if (d.keyMember) app.use(memberRouter(d.keyMember));
 
   // ---- Browser pages ----
-  app.use(createWebRouter({ ...d, digest, approvals: d.approvals, recentRisk: d.recentRisk, runApproval: d.approvals ? (p) => runApproval(ctx, d.tools, p) : undefined }));
+  app.use(createWebRouter({ ...d, digest, approvals: d.approvals, recentRisk: d.recentRisk, signatures: d.signatures, runApproval: d.approvals ? (p) => runApproval(ctx, d.tools, p) : undefined }));
 
   app.use((_req, res) => {
     res.status(404).type('text/plain').send('Not found');

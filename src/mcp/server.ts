@@ -26,12 +26,19 @@ export function serverInstructions(ctx: ToolContext): string {
     'gmail_send, gmail_reply and gmail_forward send at once. When the user asks to see the email first ("show me the draft", "before sending", "let me check it"), always use gmail_create_draft (with reply_to_message_id to stay in the thread), show the text, and send with gmail_send_draft only after they confirm; never count on a send being held for review.',
     "Mail goes out under the account's Gmail name with its Gmail signature (list_accounts shows both), so do not type the signature yourself; never leave blanks such as [phone] for the user to fill: ask for the detail instead. For one message to several separate recipients use gmail_create_drafts, then gmail_send_draft with draft_ids once the user has reviewed them.",
     'Sensitive contacts (bailiffs, lawyers, notaries, courts, administrations, insurers, property managers, the user\'s list in sensitive_contacts, people a follow-up waits on): the send tools save mail to them as a draft instead of sending it, with a risk review. Take the user through it before sending, even when they asked for a firm tone: what they depend on that person for, how the wording may be received (reproaches, irony, ultimatums, listing past failures), and length and frequency, since long or repeated emails make such people disengage. Offer a short, courteous version; send with gmail_send_draft reviewed_by_user: true only once the user confirmed the final text, never from a scheduled task.',
+    'Professional signatures: an account may keep saved signatures for its work (list_accounts shows each with use_for). When an email is about that work (clients, partners, suppliers, applications, professional requests), offer to add it and pass signature: "<name>" once the user agrees (for the rest of the conversation, for that kind of email, without asking again); personal emails go with the Gmail signature or none. The user can ask you to make or change one (gmail_signature_save, from their words and a photo or logo from Drive, an attachment or create_upload_link): it is saved only when they tap the approve_url you give them, which shows it rendered.',
     'To send at a later time (tomorrow at 9:00), save the mail as a draft and call gmail_schedule_send: the connector sends it then by itself, no chat needed (for sensitive contacts, after the user approved the reviewed text). Do not tell the user to schedule it in Gmail themselves.',
     'Follow-ups: whenever the user waits on someone, or something must happen once a reply arrives, record it with followup_track (who, the next step, a due date; expects_attachment when a document is awaited). When asked what is pending, at the start of a working session or from a scheduled task, call followups and handle ready items first. The connector notifies no one by itself: outside a chat only the digest (followup_digest, daily or weekly, off by default) reminds the user, so do not promise a reminder without it.',
     "Files with the user's WhatsApp connector: to send a Drive file or attachment on WhatsApp, call whatsapp_create_upload_link, then send_to_link with its upload_url and the file, then whatsapp_send_file with the link_id; WhatsApp files come here through create_upload_link and whatsapp_files_to_link, then drive_save or attachments by upload_id.",
     'PDFs without a code sandbox (voice mode too): pdf_combine makes one PDF from photos and PDFs (scans, merges, chosen or reordered pages), pdf_pages removes, reorders or turns pages, pdf_split splits, pdf_compress makes it smaller, pdf_inspect and pdf_fill fill forms (fields by name; on flat or protected forms such as cerfas, text after printed labels and an X before choices). Sources are Drive files, attachments or upload_ids (also files brought from WhatsApp or Telegram); each result is an upload_id to attach, save (or save_to_drive) or send on with send_to_link, with no download by the user.',
     'Documents the user uploads or receives that may be needed again (contracts, IDs, certificates): keep them with drive_save in the folder where similar documents are (drive_search shows folder paths; drive_search_all looks in every account), under a descriptive name.',
   ].join(' ');
+}
+
+/** The account's saved professional signatures, for list_accounts; undefined when there are none. */
+function savedSignatures(ctx: ToolContext, alias: string): { name: string; use_for: string }[] | undefined {
+  const list = ctx.signatures?.list(alias) ?? [];
+  return list.length ? list.map((s) => ({ name: s.name, use_for: s.useFor })) : undefined;
 }
 
 /** A signature as list_accounts shows it: enough to recognise it and not retype it. */
@@ -51,6 +58,7 @@ export async function listAccountsResult(ctx: ToolContext): Promise<CallToolResu
         gmail_name: identity?.displayName,
         gmail_signature: identity?.signature?.text.slice(0, MAX_SIGNATURE_CHARS),
         send_as: identity && identity.sendAs.length > 1 ? identity.sendAs.slice(1) : undefined,
+        saved_signatures: savedSignatures(ctx, a.alias),
         last_used: a.lastUsedAt ? new Date(a.lastUsedAt * 1000).toISOString() : undefined,
       };
     }),

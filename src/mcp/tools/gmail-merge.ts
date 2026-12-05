@@ -9,6 +9,7 @@
  * its own draft, except an account error, which stops the rest. Nothing here
  * logs addresses, names, subjects or field values.
  */
+import { signatureChoice } from './gmail-signatures.js';
 import * as z from 'zod';
 import { AccountError, GoogleApiError } from '../../google/client.js';
 import { accountParam, defineTool, errorResult, jsonResult, ToolInputError, type ToolContext, type ToolDefinition } from '../registry.js';
@@ -273,7 +274,7 @@ export const gmailCreateDrafts: ToolDefinition = defineTool({
         if (bytes > MAX_OUTGOING_ATTACHMENT_BYTES) {
           throw new InputError(`With the shared attachments this draft's files add up to ${mb(bytes)} MB, above Gmail's 25 MB limit. Share large files as Drive links instead (drive_share).`);
         }
-        const body = withSignature({ text, html }, identity, args.signature ?? true);
+        const body = withSignature({ text, html }, identity, signatureChoice(ctx, args.account, args.signature));
         const mime = buildMimeMessage({ from: fromHeader(identity), to: who.to, cc: who.cc, bcc: who.bcc, subject, text: body.text, html: body.html, attachments: files });
         // Its own files may have taken a while: start the upload only if it ends in time even at its timeout.
         if (Date.now() - started + transferTimeoutMs(Buffer.byteLength(mime)) > DEADLINE_MS) {

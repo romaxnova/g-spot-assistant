@@ -20,6 +20,7 @@
  */
 import type { DatabaseSync } from 'node:sqlite';
 import { decryptBytes, deriveKey, encryptBytes, hmacHex, randomToken, sha256Hex } from '../crypto.js';
+import type { SignatureFields } from '../signatures/template.js';
 
 /** How long an approval link works. */
 export const APPROVAL_TTL_MS = 24 * 60 * 60 * 1000;
@@ -40,6 +41,12 @@ export interface ApprovalSummary {
   files?: string[];
   /** The recipients never written to before, which is why it waits. */
   newRecipients: string[];
+  /** Replaces the page's opening sentence (for actions that are not about new recipients). */
+  intro?: string;
+  /** HTML built by the connector itself from checked, escaped values (a signature), shown rendered. */
+  previewHtml?: string;
+  /** Label of the button that does it. */
+  doLabel?: string;
 }
 
 /** What runs once approved. */
@@ -50,7 +57,8 @@ export type ApprovalAction =
       kind: 'gmail_schedule';
       entries: { account: string; draft_id: string; message_id: string; send_at: number; approved_sensitive: boolean; allow_placeholders: boolean }[];
     }
-  | { kind: 'tool'; tool: string; args: Record<string, unknown> };
+  | { kind: 'tool'; tool: string; args: Record<string, unknown> }
+  | { kind: 'signature'; name: string; useFor: string; fields: SignatureFields; html: string; text: string };
 
 export interface PendingApproval {
   id: string;

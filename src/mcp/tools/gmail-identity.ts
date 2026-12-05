@@ -161,12 +161,16 @@ export function containsSignature(text: string, signature: Signature): boolean {
 export function withSignature(
   body: { text: string; html?: string },
   identity: GmailIdentity,
-  wanted = true,
+  wanted: boolean | Signature = true,
   from?: string,
 ): { text: string; html?: string; added: boolean } {
-  const html = body.html?.trim() ? body.html : undefined;
-  const signature = from === undefined || from.toLowerCase() === identity.email.toLowerCase() ? identity.signature : identity.signatures.get(from.toLowerCase());
-  if (!wanted || !signature) return { text: body.text, html, added: false };
+  // A saved professional signature (wanted as an object) replaces Gmail's; it needs an HTML part for its layout
+  // and pictures, made from the text when there is none.
+  const chosen = typeof wanted === 'object' ? wanted : undefined;
+  const ownHtml = body.html?.trim() ? body.html : undefined;
+  const signature = chosen ?? (from === undefined || from.toLowerCase() === identity.email.toLowerCase() ? identity.signature : identity.signatures.get(from.toLowerCase()));
+  if (!wanted || !signature) return { text: body.text, html: ownHtml, added: false };
+  const html = ownHtml ?? (chosen && body.text.trim() ? textAsHtml(body.text) : undefined);
   const known = [...identity.signatures.values(), signature];
   const htmlText = html ? htmlToText(html) : '';
   if (known.some((sig) => containsSignature(body.text, sig) || (htmlText && containsSignature(htmlText, sig)))) return { text: body.text, html, added: false };
@@ -175,6 +179,16 @@ export function withSignature(
     html: html && `${html}<br clear="all"><div><br></div><span class="gmail_signature_prefix">-- </span><br><div dir="ltr" class="gmail_signature" data-smartmail="gmail_signature">${signature.html}</div>`,
     added: true,
   };
+}
+
+/** Plain text as simple HTML, the way Gmail's composer writes it: escaped, one div per line. */
+export function textAsHtml(text: string): string {
+  const esc = (v: string) => v.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  return `<div dir="ltr">${text
+    .replace(/\s+$/, '')
+    .split('\n')
+    .map((l) => (l.trim() ? `<div>${esc(l)}</div>` : '<div><br></div>'))
+    .join('')}</div>`;
 }
 
 /** Links that open a draft or a message in Gmail on the web, signed in as the right account. */
