@@ -6,6 +6,24 @@ Let Claude work with your Gmail, Google Calendar, Drive and Sheets, across all y
 
 You run your own private copy. Nobody else can see your mail, and there is no subscription to pay to anyone but the host of your server.
 
+## How it works
+
+```mermaid
+flowchart LR
+    U(["You, in Claude<br/>web, desktop, phone, voice"]) --> C["Claude"]
+    C -- MCP over HTTPS --> S["<b>Your server</b><br/>G-Spot Assistant"]
+    S --> A1["Google account 1"]
+    S --> A2["Google account 2"]
+    S --> A3["Google account 3"]
+    A1 --- G["Gmail · Calendar · Drive · Sheets"]
+    A2 --- G
+    A3 --- G
+    S <-. files .-> W["WhatsApp and Telegram<br/>connectors"]
+    S --- K[("Encrypted sign-ins<br/>no emails stored")]
+```
+
+One server holds the sign-ins for all your Google accounts, so one question covers every inbox, calendar and Drive. PDF work (merge, split, fill in forms) happens on the server, so it also works from the phone and in voice mode.
+
 ## What you can ask Claude
 
 - "Anything important unread across my inboxes?"
