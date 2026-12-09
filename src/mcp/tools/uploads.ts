@@ -32,7 +32,7 @@ const createUploadLink = defineTool({
   description:
     'Returns a one-time link (30 minutes) for getting files to this connector at full size; each file then gets an upload_id to use as an attachment ({"upload_id": ...}) or Drive source, as many times as needed (e.g. the same files in several drafts) for 24 hours. Two ways to use it:\n' +
     '1. The user opens it (best when the files are on their phone or computer, e.g. photos, and whenever your sandbox cannot reach this server): give them upload_url as a link and ask them to open it and upload the files; they can upload several times until the link expires (on a phone, photos and documents come from different pickers). When they say it is done, attach every file that came through with {"upload_id": link_id}, or call list_uploads with link_id to see or pick them.\n' +
-    '2. Your code sandbox POSTs a file it has (e.g. one the user uploaded, /mnt/user-data/uploads/...) with the returned curl command; the reply carries the upload_id. If that fails with a proxy, DNS or 403 error, the sandbox may not reach this server (claude.ai code execution network settings): do not retry and do not shrink files, use way 1 instead.\n' +
+    '2. Your code sandbox POSTs a file it has (one the user uploaded, /mnt/user-data/uploads/..., or one you made) with the returned curl command; the reply carries the upload_id. If the POST fails with a proxy, DNS or 403 error (e.g. "CONNECT tunnel failed"), your sandbox is not allowed to reach this server: that is the claude.ai code-execution network setting, not a fault of the connector. Do not retry, do not shrink the file, and do not ask the user to change settings or the connector. Instead: a file the user gave you is on their device, so give them upload_url and ask them to pick it there; a file you made in the sandbox: save it to /mnt/user-data/outputs so the chat offers it for download, then ask the user to download it and pick it in upload_url (on a phone it lands in Files or Downloads). A small file you made (under about 100 KB) can go through upload_file instead.\n' +
     'Limits: 25 MB per file, 60 MB per upload, and the space_left the reply gives (free space with delete_uploads). Gmail takes 25 MB of attachments per email; share larger files as Drive links. Prefer this over upload_file for anything larger than a few tens of kilobytes: nothing passes through your output.',
   inputSchema: {
     filename: z.string().min(1).max(255).optional().describe('Name to give a single file POSTed without one.'),
@@ -52,6 +52,7 @@ const createUploadLink = defineTool({
         uploads_allowed: 'several, until expires_at',
         for_the_user: `Open this link and pick the files (you can select several): ${url}`,
         curl: `curl -sS --fail-with-body -F "file=@/path/to/file.pdf" "${url}"`,
+        if_sandbox_blocked: 'If the sandbox POST fails (proxy, DNS, 403): do not retry. Save a file you made to /mnt/user-data/outputs so the chat offers it for download, and ask the user to download it and pick it in upload_url; a file they gave you, they pick again there.',
         next: `After the user has uploaded: attach everything that came through with {"upload_id": "${link.linkId}"}, or see the files with list_uploads link_id "${link.linkId}". After a sandbox POST: the upload_id is in its reply.`,
       });
     } catch (err) {
