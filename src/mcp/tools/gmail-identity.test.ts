@@ -92,7 +92,7 @@ test('web links open the draft or message in the right account', () => {
 
 test('gmail_send goes out under the Gmail name with the signature; the settings are read once', async () => {
   const ctx = createTestContext({ google: fake() });
-  const out = resultJson<{ from: string; signature_added?: boolean }>(await runTool(tool('gmail_send'), { account: 'me', to: ['ann@example.com'], subject: 'Devis', body_text: 'Bonjour,\nMerci.', body_html: '<p>Bonjour,</p><p>Merci.</p>' }, ctx));
+  const out = resultJson<{ from: string; signature_added?: boolean }>(await runTool(tool('gmail_send'), { account: 'me', to: ['ann@example.com'], subject: 'Devis', body_text: 'Bonjour,\nMerci.', body_html: '<p>Bonjour,</p><p>Merci.</p>', signature: true }, ctx));
   assert.equal(out.from, 'Sam Sender <me@example.com>');
   assert.equal(out.signature_added, true);
   const message = raw(apiCalls(ctx).at(-1)!);
@@ -104,6 +104,11 @@ test('gmail_send goes out under the Gmail name with the signature; the settings 
   await runTool(tool('gmail_send'), { account: 'me', to: ['ann@example.com'], subject: 'Sans', body_text: 'Court.', signature: false }, ctx);
   assert.doesNotMatch(parts(raw(apiCalls(ctx).at(-1)!)).text, /Sam Sender/);
   assert.equal(ctx.calls.filter((c) => c.url.pathname.endsWith('/settings/sendAs')).length, 1, 'cached');
+
+  // By default (no signature argument) nothing is appended, even though the account has a Gmail signature.
+  const plain = resultJson<{ signature_added?: boolean }>(await runTool(tool('gmail_send'), { account: 'me', to: ['ann@example.com'], subject: 'Déf', body_text: 'Rien.' }, ctx));
+  assert.equal(plain.signature_added, undefined);
+  assert.doesNotMatch(parts(raw(apiCalls(ctx).at(-1)!)).text, /Sam Sender/);
 });
 
 test('when Gmail\'s settings cannot be read, mail still goes out, from the bare address and unsigned', async () => {
@@ -144,14 +149,14 @@ test('gmail_forward puts the signature under the note and above the forwarded me
     payload: { mimeType: 'text/plain', headers: [{ name: 'From', value: 'x@example.com' }, { name: 'Subject', value: 'Offre' }], body: { data: Buffer.from(text).toString('base64url'), size: text.length } },
   };
   const ctx = createTestContext({ google: fake(SEND_AS, (c) => (c.url.pathname.endsWith('/messages/m1') ? { json: original } : undefined)) });
-  await runTool(tool('gmail_forward'), { account: 'me', message_id: 'm1', to: ['b@example.com'], note: 'Pour info' }, ctx);
+  await runTool(tool('gmail_forward'), { account: 'me', message_id: 'm1', to: ['b@example.com'], note: 'Pour info', signature: true }, ctx);
   const body = parts(raw(apiCalls(ctx).at(-1)!)).text.replace(/\r\n/g, '\n');
   assert.match(body, /^Pour info\n\n-- \nSam Sender\n01 23 45 67 89\nexample\.com\n\n---------- Forwarded message ---------/);
 });
 
 test('gmail_create_draft signs the draft and links to it in Gmail', async () => {
   const ctx = createTestContext({ google: fake() });
-  const out = resultJson<{ signature_added?: boolean; web_url: string }>(await runTool(tool('gmail_create_draft'), { account: 'me', to: ['ann@example.com'], subject: 'Devis', body_text: 'Bonjour' }, ctx));
+  const out = resultJson<{ signature_added?: boolean; web_url: string }>(await runTool(tool('gmail_create_draft'), { account: 'me', to: ['ann@example.com'], subject: 'Devis', body_text: 'Bonjour', signature: true }, ctx));
   assert.equal(out.signature_added, true);
   assert.equal(out.web_url, 'https://mail.google.com/mail/u/me@example.com/#drafts?compose=dm1');
   assert.match(parts(raw(apiCalls(ctx).at(-1)!)).text, /-- \r?\nSam Sender/);
@@ -167,7 +172,7 @@ test('gmail_update_draft signs new text once; the text Claude kept from the draf
       return undefined;
     }),
   });
-  const first = resultJson<{ signature_added?: boolean; web_url: string }>(await runTool(gmailUpdateDraft, { account: 'me', draft_id: 'D1', body_text: 'New text' }, ctx));
+  const first = resultJson<{ signature_added?: boolean; web_url: string }>(await runTool(gmailUpdateDraft, { account: 'me', draft_id: 'D1', body_text: 'New text', signature: true }, ctx));
   assert.equal(first.signature_added, true);
   assert.equal(first.web_url, 'https://mail.google.com/mail/u/me@example.com/#drafts?compose=m-new');
   const saved = Buffer.from((apiCalls(ctx).find((c) => c.method === 'PUT')!.json as { message: { raw: string } }).message.raw, 'base64url').toString('utf8');
@@ -192,7 +197,7 @@ test('a blank body_html is no HTML body: the mail stays text only, never an HTML
   const id = identityFrom('me@example.com', SEND_AS.sendAs);
   assert.equal(withSignature({ text: 'Bonjour', html: '  ' }, id).html, undefined);
   const ctx = createTestContext({ google: fake() });
-  await runTool(tool('gmail_send'), { account: 'me', to: ['ann@example.com'], subject: 's', body_text: 'Bonjour', body_html: '' }, ctx);
+  await runTool(tool('gmail_send'), { account: 'me', to: ['ann@example.com'], subject: 's', body_text: 'Bonjour', body_html: '', signature: true }, ctx);
   const message = raw(apiCalls(ctx).at(-1)!);
   assert.doesNotMatch(message, /text\/html/);
   assert.match(parts(message).text, /Bonjour\r?\n\r?\n-- \r?\nSam Sender/);
@@ -223,7 +228,7 @@ test('a draft written from a send-as alias gets that alias\'s signature, or none
         return undefined;
       }),
     });
-    await runTool(gmailUpdateDraft, { account: 'me', draft_id: 'D1', body_text: body }, ctx);
+    await runTool(gmailUpdateDraft, { account: 'me', draft_id: 'D1', body_text: body, signature: true }, ctx);
     const put = apiCalls(ctx).find((c) => c.method === 'PUT')!;
     return parts(Buffer.from((put.json as { message: { raw: string } }).message.raw, 'base64url').toString('utf8')).text.replace(/\r\n/g, '\n');
   };

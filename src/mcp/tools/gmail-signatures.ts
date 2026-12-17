@@ -42,22 +42,18 @@ function store(ctx: ToolContext) {
 }
 
 /** The saved signature to add to an email, for the send and draft tools' `signature` parameter. */
-export function savedSignature(ctx: ToolContext, account: string, name: string): Signature {
+export function savedSignature(ctx: ToolContext, account: string, name: string): Signature | undefined {
   const alias = ctx.accounts.list().find((x) => x.alias === account || x.email.toLowerCase() === account.trim().toLowerCase())?.alias ?? account;
   const v = ctx.signatures?.active(alias, name);
-  if (!v) {
-    const names = ctx.signatures?.list(alias).map((s) => `"${s.name}"`) ?? [];
-    throw new ToolInputError(
-      `This account has no saved signature called "${name}"${names.length ? `; it has ${names.join(', ')}` : ''}. Use signature: true for the Gmail signature, false for none${names.length ? ', or one of those names' : ', or make one with gmail_signature_save'}.`,
-    );
-  }
-  return { html: v.html, text: v.text };
+  return v ? { html: v.html, text: v.text } : undefined;
 }
 
 /** The send and draft tools' signature choice: true (Gmail's own), false (none) or a saved signature's name. */
 export function signatureChoice(ctx: ToolContext, account: string, value: boolean | string | undefined): boolean | Signature {
-  if (typeof value !== 'string') return value ?? true;
-  return savedSignature(ctx, account, value.trim().toLowerCase());
+  if (value === undefined) return false; // default: no signature unless the user asked for one
+  if (typeof value !== 'string') return value; // true = the account's Gmail signature, false = none
+  // A name the account no longer has falls back to no signature, so a wrong name never blocks the email.
+  return savedSignature(ctx, account, value.trim().toLowerCase()) ?? false;
 }
 
 function describe(v: SignatureVersion, origin: string) {

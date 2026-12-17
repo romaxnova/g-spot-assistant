@@ -402,7 +402,7 @@ export const signatureParam = z
   .union([z.boolean(), z.string().min(1).max(30)])
   .optional()
   .describe(
-    "true (default): the account's Gmail signature below the text, as Gmail's composer does (nothing is added when the account has none or the text already contains it). false: none. A name such as \"pro\": that saved professional signature instead (gmail_signature_list; list_accounts shows them with what each is for), for emails about that work; offer it then, personal emails go without. Never type a signature yourself.",
+    "Whether to add a signature. Default (omit it): none — do not add one unless the user asked in this conversation. true: the account's Gmail signature, as Gmail's composer adds it (nothing is added when the account has none or the text already contains it). A name such as \"pro\": that saved professional signature (gmail_signature_list; list_accounts shows them with what each is for), only when the user asks for an email about that work. A name the account does not have is treated as none, so it never blocks the email. Never type a signature yourself.",
   );
 
 // ---------------------------------------------------------------------------
