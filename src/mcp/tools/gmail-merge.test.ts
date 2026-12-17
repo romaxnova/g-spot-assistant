@@ -139,6 +139,7 @@ test('two recipients get two drafts, each with its own subject, text and escaped
   const ctx = createTestContext({ google: fakeGoogle() });
   const res = await merge(ctx, {
     ...TEMPLATE,
+    signature: true,
     recipients: [
       { to: ['Ann Lee <ann@example.com>'], fields: { first_name: 'Ann', company: 'Smith & Sons <Ltd>' } },
       { to: ['bob@example.com'], cc: ['carl@example.com'], fields: { first_name: 'Bob', company: `Acme "Q" 'R'`, unused: 'ignored' } },
@@ -438,7 +439,7 @@ test('an account error on the first upload stops the batch with one error; later
 test('an empty body_html is no HTML part at all, not one holding only the signature', async () => {
   const ctx = createTestContext({ google: fakeGoogle() });
   const out = resultJson<MergeResult>(
-    await merge(ctx, { subject: 'S', body_text: 'Hello {{n}}, the real body', body_html: '  ', recipients: [{ to: ['ann@example.com'], fields: { n: 'Ann' } }] }),
+    await merge(ctx, { subject: 'S', body_text: 'Hello {{n}}, the real body', body_html: '  ', signature: true, recipients: [{ to: ['ann@example.com'], fields: { n: 'Ann' } }] }),
   );
   assert.equal(out.created, 1);
   const draft = built(draftCalls(ctx)[0]!);

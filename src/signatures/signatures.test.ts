@@ -138,9 +138,10 @@ test('a signature is saved only from the approval page, then added to the emails
   assert.match(pro.html, /<div>voici le devis\.<\/div>.*class="gmail_signature".*Alex Martin/s);
   await runTool(tool('gmail_send'), { account: 'me', to: ['friend@example.com'], subject: 'Ciné', body_text: 'Ce soir ?' }, ctx);
   assert.doesNotMatch(lastSent(ctx).text, /Alex Martin/, 'personal emails go without it');
-  const unknown = await runTool(tool('gmail_send'), { account: 'me', to: ['client@example.com'], subject: 'S', body_text: 'B', signature: 'studio' }, ctx);
-  assert.equal(unknown.isError, true);
-  assert.match(JSON.stringify(unknown.content), /no saved signature called \\"studio\\"; it has \\"pro\\"/);
+  // A name the account does not have never blocks the email: it goes out with no signature.
+  const unknown = resultJson<{ id?: string; signature_added?: boolean }>(await runTool(tool('gmail_send'), { account: 'me', to: ['client@example.com'], subject: 'S', body_text: 'B', signature: 'studio' }, ctx));
+  assert.equal(unknown.signature_added, undefined);
+  assert.doesNotMatch(lastSent(ctx).text, /Alex Martin/);
 
   // A change keeps what is not mentioned; restore goes back.
   const change = resultJson<{ approve_url: string }>(await runTool(tool('gmail_signature_save'), { account: 'me', title: 'Styliste', remove_photo: true }, ctx));
