@@ -9,6 +9,7 @@ import { sendToLink } from './send-to-link.js';
 import { UploadStore } from '../../uploads.js';
 import { uploadRouter } from '../../web/upload.js';
 import { silentLogger } from '../../log.js';
+import { ApprovalStore } from '../../security/approvals.js';
 
 /** Another connector (the WhatsApp connector runs this same upload code) on a local port. */
 async function peer() {
@@ -48,9 +49,32 @@ test('send_to_link: refuses hosts that are not the owner\'s connectors, and anyt
   const staged = ctx.uploads.put(Buffer.from('x'), { filename: 'x.txt' });
   const evil = await runTool(sendToLink, { account: 'me', upload_url: 'https://evil.example/upload/AAAAAAAAAAAAAAAAAAAAAAAA', files: [{ upload_id: staged.id }] }, ctx);
   assert.equal(evil.isError, true);
-  assert.match(resultText(evil), /not one of the owner's connectors/);
-  const none = createTestContext();
-  const refused = await runTool(sendToLink, { account: 'me', upload_url: 'https://wa.example/upload/AAAAAAAAAAAAAAAAAAAAAAAA', files: [{ content: 'x', filename: 'x.txt' }] }, none);
-  assert.equal(refused.isError, true);
-  assert.match(resultText(refused), /PEER_UPLOAD_HOSTS/);
+  assert.match(resultText(evil), /not one of the connectors/);
+  assert.match(resultText(evil), /PEER_UPLOAD_HOSTS instead/, 'no approvals here: only the variable can allow it');
+});
+
+test('send_to_link: a connector never sent to waits for the owner\'s tap; the tap allows it for good', async () => {
+  const p = await peer();
+  try {
+    const ctx = createTestContext();
+    ctx.approvals = new ApprovalStore(ctx.db, [ctx.config.encryptionKey]);
+    const link = p.uploads.createLink();
+    const args = { account: 'me', upload_url: `${p.origin}/upload/${link.token}`, files: [{ content: 'facture', filename: 'facture.txt' }] };
+    const held = resultJson<{ held_for_approval: boolean; approve_url: string }>(await runTool(sendToLink, args, ctx));
+    assert.equal(held.held_for_approval, true);
+    assert.equal(p.uploads.list(link.linkId).length, 0, 'nothing went out');
+    const pending = ctx.approvals.pending()[0]!;
+    assert.deepEqual(pending.summary.fields[0], ['To', p.host]);
+    assert.equal(pending.action.kind, 'tool');
+    // The approved run (the approval page runs the stored call with ctx.approval): allowed, and the file goes.
+    const stored = (pending.action as unknown as { args: typeof args }).args;
+    const sent = resultJson<{ sent: number }>(await runTool(sendToLink, stored, { ...ctx, approval: { id: pending.id } }));
+    assert.equal(sent.sent, 1);
+    assert.equal(p.uploads.list(link.linkId).length, 1);
+    assert.ok(ctx.approvals.isApprovedPeer(p.host));
+    const again = resultJson<{ sent: number }>(await runTool(sendToLink, { ...args, upload_url: `${p.origin}/upload/${p.uploads.createLink().token}` }, ctx));
+    assert.equal(again.sent, 1, 'next files go without asking');
+  } finally {
+    p.close();
+  }
 });

@@ -109,6 +109,10 @@ export class ApprovalStore {
         expires_at INTEGER NOT NULL,
         outcome TEXT
       );
+      CREATE TABLE IF NOT EXISTS approved_peer_hosts (
+        host TEXT PRIMARY KEY,
+        approved_at INTEGER NOT NULL
+      );
       CREATE TABLE IF NOT EXISTS known_recipients (
         account TEXT NOT NULL,
         mac TEXT NOT NULL,
@@ -141,6 +145,24 @@ export class ApprovalStore {
   /** Forgets every recipient the owner approved (sent-mail ones are found again on the next send). */
   forgetApproved(): number {
     return Number(this.db.prepare("DELETE FROM known_recipients WHERE source = 'approved'").run().changes);
+  }
+
+  /** Another connector of the owner's (the WhatsApp connector) that files may go to, allowed by their tap. */
+  approvePeer(host: string): void {
+    this.db.prepare('INSERT INTO approved_peer_hosts (host, approved_at) VALUES (?, ?) ON CONFLICT(host) DO NOTHING').run(host.toLowerCase(), this.now());
+  }
+
+  isApprovedPeer(host: string): boolean {
+    return this.db.prepare('SELECT 1 FROM approved_peer_hosts WHERE host = ?').get(host.toLowerCase()) !== undefined;
+  }
+
+  approvedPeers(): { host: string; approvedAt: number }[] {
+    const rows = this.db.prepare('SELECT host, approved_at FROM approved_peer_hosts ORDER BY approved_at DESC').all() as { host: string; approved_at: number }[];
+    return rows.map((r) => ({ host: r.host, approvedAt: r.approved_at }));
+  }
+
+  removePeer(host: string): boolean {
+    return Number(this.db.prepare('DELETE FROM approved_peer_hosts WHERE host = ?').run(host.toLowerCase()).changes) > 0;
   }
 
   /** Keeps an action for approval; returns the token for the link (only its hash is stored). */
