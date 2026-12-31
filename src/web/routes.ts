@@ -765,6 +765,11 @@ ${items || '<p class="muted">No requests yet.</p>'}
     d.log.info('recent risk cleared');
     res.redirect(303, '/admin');
   });
+  r.post('/admin/peers/remove', approvalsOn, requireOwner, form, (req, res) => {
+    const host = typeof req.body?.host === 'string' ? req.body.host : '';
+    if (host) d.approvals!.removePeer(host);
+    res.redirect(303, '/admin');
+  });
   r.post('/admin/approvals/forget', approvalsOn, requireOwner, form, (_req, res) => {
     const n = d.approvals!.forgetApproved();
     d.log.info('approved recipients forgotten', { count: n });
@@ -814,12 +819,16 @@ ${items || '<p class="muted">No requests yet.</p>'}
           .join('')
       : '<p class="muted">Nothing is waiting.</p>';
     const approved = d.approvals.approvedCount();
+    const peers = d.approvals.approvedPeers().filter((p) => !d.config.peerUploadHosts.includes(p.host));
+    const peerList = peers.length
+      ? `<p class="muted">Connectors you allowed to receive files:</p>${peers.map((p) => `<form method="post" action="/admin/peers/remove"><p><code>${esc(p.host)}</code> <input type="hidden" name="host" value="${esc(p.host)}"><button type="submit">Remove</button></p></form>`).join('')}`
+      : '';
     const risk = d.recentRisk?.active()
       ? `<form method="post" action="/admin/approvals/clear-risk"><p><strong>Claude recently read a message that tried to steer it or asked for a code.</strong> First contacts wait for your tap for up to 30 minutes after it. <button type="submit">Clear now</button></p></form>`
       : '';
     return `<h2>First contacts</h2><div class="card"><p class="muted">Emails, shares and invitations to new people go out directly. For 30 minutes after Claude reads a message that tries to give it instructions or asks for a code, one to someone an account has never written to waits here until you approve it, so that message cannot make Claude send your mail or files away. Sharing a file with anyone who has the link always waits.${d.config.newRecipientApproval ? '' : ' <strong>Off on this server (NEW_RECIPIENT_APPROVAL=off).</strong>'}</p>${risk}${list}${
       approved ? `<form method="post" action="/admin/approvals/forget"><p><button type="submit">Forget the ${approved} recipient${approved > 1 ? 's' : ''} you approved</button> <span class="muted">Their next message asks again.</span></p></form>` : ''
-    }</div>`;
+    }${peerList}</div>`;
   }
 
   void adminUrl;
